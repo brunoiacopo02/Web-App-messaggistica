@@ -47,6 +47,11 @@ async function get(url: string, sid: string, token: string): Promise<any | null>
  */
 const SUFFISSO_UTILITY = '_u';
 
+/** Nome del template → gemello UTILITY da usare dove la base e' MARKETING (vedi `indicePerNome`). */
+export const ALIAS_UTILITY: Record<string, string> = {
+    fenice_agenda_gdo_v3: 'fenice_agenda_gdo_v4',
+};
+
 /** Un template e' approvato da Meta come UTILITY? */
 async function approvatoUtility(contentSid: string, sid: string, token: string): Promise<boolean> {
     const j = await get(`https://content.twilio.com/v1/Content/${contentSid}/ApprovalRequests`, sid, token);
@@ -80,6 +85,18 @@ async function indicePerNome(sid: string, token: string): Promise<Map<string, st
         const base = nome.slice(0, -SUFFISSO_UTILITY.length);
         if (!indice.has(base)) continue;
         if (await approvatoUtility(sidCopia, sid, token)) indice.set(base, sidCopia);
+    }
+    // Alias UTILITY (PO 26/11/2026): su un account dove Meta ha classificato MARKETING sia
+    // il template sia la sua copia `_u`, si usa un template gemello gia' approvato UTILITY
+    // su quell'account. Caso reale: l'agenda GDO sull'account dello 0047 (v3 e v3_u
+    // MARKETING, v4 UTILITY dal 18/09). Solo se la base NON e' UTILITY e il gemello SI':
+    // altrove non cambia niente.
+    for (const [base, gemello] of Object.entries(ALIAS_UTILITY)) {
+        const sidBase = indice.get(base);
+        const sidGemello = indice.get(gemello);
+        if (!sidBase || !sidGemello) continue;
+        if (await approvatoUtility(sidBase, sid, token)) continue;
+        if (await approvatoUtility(sidGemello, sid, token)) indice.set(base, sidGemello);
     }
     // Un indice VUOTO non si mette in cache. Prima si faceva, per non ripetere
     // una chiamata di rete destinata a fallire; ma l'effetto vero era peggiore:
