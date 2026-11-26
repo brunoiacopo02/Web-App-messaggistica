@@ -159,6 +159,31 @@ describe('enrollLeadIntoMario — Black Friday e il 3199 (PO 12/11/2026)', () =>
     expect(mittenteInvio()).toBe(N8061);
   });
 
+  it('il numero di un lead BF si sceglie col template BF, non col neutro legacy (PO 26/11/2026)', async () => {
+    vi.stubEnv('BF_OPENING_TEMPLATE_SID', 'HX_BF');
+    vi.mocked(chatEsistente).mockResolvedValueOnce(false);
+    vi.mocked(findOrCreateLeadConversation).mockResolvedValueOnce({ leadId: 9, conversationId: 40002, waNumber: N8061 });
+    const { supabase } = fake({ inbound: 0 });
+    await enrollLeadIntoMario(supabase, ARGS);
+    expect(vi.mocked(scegliMittenteNuovo).mock.calls[0][1].templateSids).toEqual(['HX_BF']);
+  });
+
+  it('senza BF_OPENING_TEMPLATE_SID la scelta resta sul neutro legacy', async () => {
+    vi.mocked(chatEsistente).mockResolvedValueOnce(false);
+    vi.mocked(findOrCreateLeadConversation).mockResolvedValueOnce({ leadId: 9, conversationId: 40003, waNumber: N8061 });
+    const { supabase } = fake({ inbound: 0 });
+    await enrollLeadIntoMario(supabase, ARGS);
+    expect(vi.mocked(scegliMittenteNuovo).mock.calls[0][1].templateSids).toEqual(['HX_OPENING']);
+  });
+
+  it('un lead PROFESSIONI resta sul neutro anche con la env BF', async () => {
+    vi.stubEnv('BF_OPENING_TEMPLATE_SID', 'HX_BF');
+    vi.mocked(chatEsistente).mockResolvedValueOnce(false);
+    const { supabase } = fake({ inbound: 0 });
+    await enrollLeadIntoMario(supabase, { ...ARGS, crmFunnel: 'PROFESSIONI' });
+    expect(vi.mocked(scegliMittenteNuovo).mock.calls[0][1].templateSids).toEqual(['HX_OPENING']);
+  });
+
   it('nessun altro numero utilizzabile (la scelta ripiega sul 3199) → resta sul 3199, niente spostamento', async () => {
     vi.mocked(scegliMittenteNuovo).mockResolvedValueOnce({ from: P, secondario: false, scartati: [], motivo: 'nessun_candidato' });
     const { supabase, calls } = fake({ inbound: 0 });
