@@ -442,8 +442,14 @@ export async function enrollLeadIntoMario(
   // nuova non nasce li'; una chat gia' li' senza una risposta del lead si sposta prima
   // dell'invio (piu' sotto). Vedi lib/bf-primario.ts.
   const regolaBfPrimario = blackFriday ? await regolaBfPrimarioAttiva(supabase) : false;
+  // Black Friday (PO 26/11/2026): il numero si sceglie fra quelli da cui parte il template
+  // che il lead riceve davvero, l'apertura BF (`BF_OPENING_TEMPLATE_SID`), non il neutro
+  // legacy. Il neutro (`aperturabotchat`) non esiste sull'account di 8718/2245/2508:
+  // provarlo li' escludeva quei tre numeri e tutto il BF finiva su 8061 e 0047. Senza la
+  // env BF si resta sul neutro, come prima.
+  const sidBfScelta = blackFriday ? process.env.BF_OPENING_TEMPLATE_SID?.trim() || null : null;
   const scelta = await scegliMittenteNuovo(supabase, {
-    templateSids: aperturaNeutra ? [templateSid] : sidAperturaMario(),
+    templateSids: sidBfScelta ? [sidBfScelta] : aperturaNeutra ? [templateSid] : sidAperturaMario(),
     chiave: args.phone,
     crmLeadId: args.crmLeadId ?? null,
     includiPrimario: true,
