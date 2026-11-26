@@ -278,6 +278,57 @@ describe('copie _u per la categoria UTILITY', () => {
   });
 });
 
+// Alias UTILITY (PO 26/11/2026): sull'account dello 0047 l'agenda v3 e la v3_u sono
+// MARKETING, la v4 e' UTILITY: l'agenda da li' parte con la v4.
+describe('alias UTILITY: agenda v3 -> v4 dove la v3 e MARKETING', () => {
+  it('v3 e v3_u MARKETING, v4 UTILITY: si usa la v4', async () => {
+    fingiApi({
+      nomeSuAccount1: 'fenice_agenda_gdo_v3',
+      contenutiAccount2: [
+        { friendly_name: 'fenice_agenda_gdo_v3', sid: 'HXv3mkt' },
+        { friendly_name: 'fenice_agenda_gdo_v3_u', sid: 'HXv3umkt' },
+        { friendly_name: 'fenice_agenda_gdo_v4', sid: 'HXv4' },
+      ],
+      approvazioni: {
+        HXv3mkt: { status: 'approved', category: 'MARKETING' },
+        HXv3umkt: { status: 'approved', category: 'MARKETING' },
+        HXv4: { status: 'approved', category: 'UTILITY' },
+      },
+    });
+    expect(await traduciTemplate('HXoriginale', SECONDO)).toEqual({ sid: 'HXv4', tradotto: true });
+  });
+
+  it('v3 gia UTILITY sull account: resta la v3, la v4 non si usa', async () => {
+    fingiApi({
+      nomeSuAccount1: 'fenice_agenda_gdo_v3',
+      contenutiAccount2: [
+        { friendly_name: 'fenice_agenda_gdo_v3', sid: 'HXv3ok' },
+        { friendly_name: 'fenice_agenda_gdo_v4', sid: 'HXv4' },
+      ],
+      approvazioni: {
+        HXv3ok: { status: 'approved', category: 'UTILITY' },
+        HXv4: { status: 'approved', category: 'UTILITY' },
+      },
+    });
+    expect(await traduciTemplate('HXoriginale', SECONDO)).toEqual({ sid: 'HXv3ok', tradotto: true });
+  });
+
+  it('v4 non UTILITY: resta la v3', async () => {
+    fingiApi({
+      nomeSuAccount1: 'fenice_agenda_gdo_v3',
+      contenutiAccount2: [
+        { friendly_name: 'fenice_agenda_gdo_v3', sid: 'HXv3mkt' },
+        { friendly_name: 'fenice_agenda_gdo_v4', sid: 'HXv4mkt' },
+      ],
+      approvazioni: {
+        HXv3mkt: { status: 'approved', category: 'MARKETING' },
+        HXv4mkt: { status: 'approved', category: 'MARKETING' },
+      },
+    });
+    expect(await traduciTemplate('HXoriginale', SECONDO)).toEqual({ sid: 'HXv3mkt', tradotto: true });
+  });
+});
+
 // Il terzo account ("account elixir", +393522018718, 26/09/2026) funziona
 // esattamente come il secondo: stesso schema di traduzione per friendly_name.
 describe('terzo account', () => {

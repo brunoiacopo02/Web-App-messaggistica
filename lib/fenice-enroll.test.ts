@@ -9,6 +9,10 @@ vi.mock('./lancio-settings', () => ({
   getLancioSettings: vi.fn(async () => ({ attivo: true, pulsanteAttivo: false, zoomLink: null, videoLiveLink: null, offertaDelMeseLink: null, eventoAt: null, blastPerimetro: 'tutti', sender: 'principale', quotaSecondario: 0 })),
 }));
 
+vi.mock('./spedibilita', () => ({
+  spedibileDa: vi.fn(async () => ({ ok: true, sidTradotto: 'HX_TRADOTTO' })),
+}));
+
 vi.mock('./scelta-mittente', () => ({
   scegliMittenteNuovo: vi.fn(async () => ({ from: 'whatsapp:+393520413199', secondario: false, scartati: [], motivo: 'nessun_secondario' })),
   sidAperturaMario: vi.fn(() => ['HX_OPEN']),
@@ -23,6 +27,7 @@ import { lancioBenvenutoText } from './lancio-fase';
 import { decideAperturaLancio, riassumiOutboundLancio } from './lancio-aperture';
 import { openingBody } from './persona';
 import { scegliMittenteNuovo, chatEsistente, registraAperturaMario } from './scelta-mittente';
+import { spedibileDa } from './spedibilita';
 
 /** Fake del client Supabase: traccia update su conversations ed insert su event_log.
  *  `benvenutiUltimaOra` è il numero che il tetto orario del lancio legge da `messages`.
@@ -611,6 +616,56 @@ describe('enrollGdoLeadAsPostino — arruolamento in modalità postino', () => {
     expect(calls.updates[0].wa_number).toBe('whatsapp:+390000000000');
     const evento = calls.events.find((e) => e.type === 'gdo_agenda_chat_su_numero_storico');
     expect(evento?.payload).toMatchObject({ conversationId: 42, da: 'whatsapp:+391111111111', a: 'whatsapp:+390000000000' });
+  });
+
+  // PO 17/11/2026, confermato 26/11/2026: l'agenda parte dal numero su cui il lead ha
+  // gia' la chat col bot, e la chat resta li' (video, solleciti e risposte da quel numero).
+  describe('agenda dal numero della chat (PO 26/11/2026)', () => {
+    const ALTRO = 'whatsapp:+391111111111';
+    beforeEach(() => { vi.stubEnv('BOT_NUMERI_SECONDARI', ALTRO); });
+
+    it('chat su un altro numero del bot, agenda spedibile da li: parte da li e la chat resta li', async () => {
+      vi.mocked(findOrCreateLeadConversation).mockResolvedValueOnce({ leadId: 7, conversationId: 42, waNumber: ALTRO });
+      const { supabase, calls } = makeSupabase();
+
+      const res = await enrollGdoLeadAsPostino(supabase, PAYLOAD);
+
+      expect(res.ok).toBe(true);
+      const call = vi.mocked(sendTemplateAndLog).mock.calls[0];
+      expect(call[5]).toBe(ALTRO);
+      // Il testo si legge dal template che parte davvero (v4 sull'account dello 0047).
+      expect(call[7]).toBeUndefined();
+      expect(calls.updates[0].wa_number).toBe(ALTRO);
+      expect(calls.events.some((e) => e.type === 'gdo_agenda_dal_numero_della_chat')).toBe(true);
+      expect(calls.events.some((e) => e.type === 'gdo_agenda_chat_su_numero_storico')).toBe(false);
+      expect(vi.mocked(spedibileDa).mock.calls.at(-1)).toEqual(['HX_AGENDA_GDO', ALTRO]);
+    });
+
+    it('agenda NON spedibile dal numero della chat: parte dal numero storico e la chat ci passa', async () => {
+      vi.mocked(findOrCreateLeadConversation).mockResolvedValueOnce({ leadId: 7, conversationId: 42, waNumber: ALTRO });
+      vi.mocked(spedibileDa).mockResolvedValueOnce({ ok: false, motivo: 'template_bloccato', sidTradotto: 'X', errore: 'no' } as never);
+      const { supabase, calls } = makeSupabase();
+
+      await enrollGdoLeadAsPostino(supabase, PAYLOAD);
+
+      expect(vi.mocked(sendTemplateAndLog).mock.calls[0][5]).toBe('whatsapp:+390000000000');
+      expect(vi.mocked(sendTemplateAndLog).mock.calls[0][7]).toContain('il mio collega');
+      expect(calls.updates[0].wa_number).toBe('whatsapp:+390000000000');
+      expect(calls.events.some((e) => e.type === 'gdo_agenda_numero_chat_non_spedibile')).toBe(true);
+      expect(calls.events.some((e) => e.type === 'gdo_agenda_chat_su_numero_storico')).toBe(true);
+    });
+
+    it('chat nuova (nasce sul numero storico): agenda dal numero storico, nessuna verifica', async () => {
+      vi.mocked(findOrCreateLeadConversation).mockResolvedValueOnce({ leadId: 7, conversationId: 42, waNumber: 'whatsapp:+390000000000' });
+      vi.mocked(spedibileDa).mockClear();
+      const { supabase, calls } = makeSupabase();
+
+      await enrollGdoLeadAsPostino(supabase, PAYLOAD);
+
+      expect(vi.mocked(sendTemplateAndLog).mock.calls[0][5]).toBe('whatsapp:+390000000000');
+      expect(calls.updates[0].wa_number).toBe('whatsapp:+390000000000');
+      expect(spedibileDa).not.toHaveBeenCalled();
+    });
   });
 
   it('una chat gia sul numero storico non genera nessun evento di spostamento', async () => {

@@ -22,6 +22,7 @@ import { HANDOFF_VERGINI, HANDOFF_CRM_NON_DEL_BOT } from './lancio-vergini';
 import { lancioInCorso } from './lancio-fase';
 import { isCrmFunnelProfessioni, type SlugProfessione } from './professioni';
 import { aperturaScheda, segnaSchedaDaTemplate } from './scheda-template-invio';
+import { spedibileDa } from './spedibilita';
 
 type Supa = ReturnType<typeof getSupabaseAdmin>;
 
@@ -1054,24 +1055,48 @@ export async function enrollGdoLeadAsPostino(
   if (!templateSid) throw new Error('AGENDA_GDO_TEMPLATE_SID non configurato');
   if (!primario) throw new Error('TWILIO_WHATSAPP_NUMBER_FENICE non configurato');
 
-  // Le agende partono SEMPRE dal numero storico, per decisione del PO
-  // (18/09/2026). Il numero nuovo deve fare solo le aperture dei suoi lead, e
-  // ogni altra cosa che parte da li' e' volume che non gli vogliamo dare.
+  // Da quale numero parte l'agenda (PO 17/11/2026, confermato 26/11/2026): dal numero
+  // su cui il lead ha GIA' la chat col bot, cosi' il lead non si vede scrivere da un
+  // secondo numero e il 3199 non porta da solo tutte le agende. Chi non ha una chat la
+  // riceve dal numero storico, come prima.
   //
-  // E la chat segue l'agenda (PO, 24/09/2026). Il lead risponde al numero da cui
-  // ha appena ricevuto il link: se la chat restasse sul numero nuovo, il video e
-  // ogni risposta uscirebbero da li', dove il lead non ha mai scritto, e Twilio
-  // li respingerebbe tutti (63016, finestra 24h chiusa su quella coppia). Dal 21
-  // al 24/09 e' successo a 18 chat, 16 senza video. Una chat che nasce qui nasce
-  // quindi gia' sul numero storico, e una nata sul numero nuovo ci passa adesso.
-  // Il vecchio thread sul numero nuovo resta muto: e' il prezzo, ed e' voluto.
+  // La chat segue l'agenda (PO, 24/09/2026): il lead risponde al numero da cui ha appena
+  // ricevuto il link, e da li' partono video, solleciti, promemoria e risposte (tutti
+  // leggono `wa_number`). Se l'agenda partisse da un numero e la chat restasse su un
+  // altro, Twilio respingerebbe il video (63016): e' successo a 18 chat dal 21 al 24/09.
+  // Quindi `wa_number` = il numero da cui l'agenda parte, sempre.
+  //
+  // Il numero della chat si usa solo se e' un numero del bot e se l'agenda e' spedibile
+  // da li' (template approvato UTILITY sul suo account o, sull'account dello 0047, la v4
+  // per alias: lib/template-account.ts). Altrimenti numero storico e la chat ci passa.
   const { conversationId, waNumber } = await findOrCreateLeadConversation(supabase, {
     phone: args.phone,
     firstName: args.name ?? undefined,
     email: args.email ?? undefined,
   }, { mittente: primario });
-  const from = primario;
-  if (waNumber && waNumber !== primario) {
+  const numeroChat = waNumber ? mittenteDiConversazione({ wa_number: waNumber }) : undefined;
+  let from = primario;
+  if (numeroChat && !stessoNumero(numeroChat, primario)) {
+    const sped = await spedibileDa(templateSid, numeroChat).catch(() => ({ ok: false as const, motivo: 'errore', errore: 'verifica fallita' }));
+    if (sped.ok) {
+      from = numeroChat;
+    } else {
+      await supabase.from('event_log').insert({
+        type: 'gdo_agenda_numero_chat_non_spedibile',
+        payload: { conversationId, crmLeadId: args.crmLeadId, numeroChat, motivo: (sped as { motivo?: string }).motivo ?? null, errore: (sped as { errore?: string }).errore ?? null } as never,
+        message: `[gdo] conv ${conversationId}: agenda non spedibile da ${numeroChat}, parte dal numero storico`,
+        level: 'warn',
+      });
+    }
+  }
+  if (from !== primario) {
+    await supabase.from('event_log').insert({
+      type: 'gdo_agenda_dal_numero_della_chat',
+      payload: { conversationId, crmLeadId: args.crmLeadId, numero: from } as never,
+      message: `[gdo] conv ${conversationId}: l'agenda parte dal numero della chat ${from}`,
+      level: 'info',
+    });
+  } else if (waNumber && waNumber !== primario) {
     await supabase.from('event_log').insert({
       type: 'gdo_agenda_chat_su_numero_storico',
       payload: { conversationId, crmLeadId: args.crmLeadId, da: waNumber, a: primario } as never,
@@ -1088,7 +1113,9 @@ export async function enrollGdoLeadAsPostino(
     'Agenda GDO',
     from,
     { '1': templateName(args.name) },
-    gdoAgendaText(args.name),
+    // Dal numero storico il testo e' quello di sempre; da un altro account si legge dal
+    // template che parte davvero (sull'account dello 0047 e' la v4, con un testo diverso).
+    from === primario ? gdoAgendaText(args.name) : undefined,
   );
 
   const now = new Date().toISOString();
@@ -1099,7 +1126,7 @@ export async function enrollGdoLeadAsPostino(
       ai_status: 'active',
       ai_started_at: now,
       ai_lock_at: null,
-      wa_number: primario,
+      wa_number: from,
       crm_lead_id: args.crmLeadId,
       crm_funnel: args.crmFunnel ?? null,
       gdo_agenda_at: now,
