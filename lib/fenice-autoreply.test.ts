@@ -829,7 +829,7 @@ describe('drainMarioReplies — link Fenice inventati dal modello', () => {
 });
 
 describe('drainMarioReplies — il blocco conferma si completa solo nel turno del video', () => {
-  const VIDEO = 'https://corso.feniceacademy.it/conferenza-dx';
+  const VIDEO = 'https://lp.feniceacademy.it/vsl-conferenza-dx';
   const OPENING: FakeMsgRow = { direction: 'out', body: 'apertura', template_sid: null, created_at: '2026-07-01T10:00:00Z' };
 
   beforeEach(() => {
@@ -888,7 +888,7 @@ describe('drainMarioReplies — il blocco conferma si completa solo nel turno de
 });
 
 describe('shouldSendGdoVideo', () => {
-  const base = { gdoAgendaAt: '2026-07-29T10:00:00Z', gdoVideoUrl: 'https://corso.feniceacademy.it/conferenza-bx', gdoVideoSentAt: null };
+  const base = { gdoAgendaAt: '2026-07-29T10:00:00Z', gdoVideoUrl: 'https://lp.feniceacademy.it/vsl-conferenza-bx', gdoVideoSentAt: null };
 
   it('lead del GDO che ha appena risposto e non ha ancora il video → sì', () => {
     expect(shouldSendGdoVideo(base)).toBe(true);
@@ -940,7 +940,7 @@ describe('isSoloPresaDAtto', () => {
 });
 
 describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
-  const VIDEO = 'https://corso.feniceacademy.it/conferenza-bx';
+  const VIDEO = 'https://lp.feniceacademy.it/vsl-conferenza-bx';
   const AGENDA: FakeMsgRow = { direction: 'out', body: 'Ciao Mario, sono Marta... il mio collega...', template_sid: 'HX_AGENDA_GDO', created_at: '2026-07-29T10:00:00Z' };
   const RISPOSTA: FakeMsgRow = { direction: 'in', body: 'ok', template_sid: null, created_at: '2026-07-29T10:02:00Z' };
 
@@ -968,6 +968,19 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
     expect(calls.messageInserts[0].body).toContain(VIDEO);
     expect(calls.messageInserts[0].body).toContain('FATTO');
     expect(calls.events.some((e: any) => e.type === 'gdo_video_sent')).toBe(true);
+  });
+
+  // Chat arruolata prima del cambio link (titolare 28/11/2026): in colonna c'è il vecchio
+  // conferenza-bx, al lead parte il nuovo vsl-conferenza-bx (stesso video).
+  it('vecchio link in gdo_video_url: al lead parte il nuovo corrispondente', async () => {
+    const vecchio = 'https://corso.feniceacademy.it/conferenza-bx';
+    const { supabase, calls } = makeDrainSupabase(postino({ gdo_video_url: vecchio }), [AGENDA, RISPOSTA]);
+
+    await drainMarioReplies(supabase, 90, '+391234567890', () => 0);
+
+    expect(calls.messageInserts).toHaveLength(1);
+    expect(calls.messageInserts[0].body).toContain('https://lp.feniceacademy.it/vsl-conferenza-bx');
+    expect(calls.messageInserts[0].body).not.toContain(vecchio);
   });
 
   it('segna il video come inviato, così non riparte al messaggio dopo', async () => {
@@ -1193,7 +1206,7 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
   it('marca gdo_noemi_reminded_at solo se la risposta nomina davvero Noemi', async () => {
     const claimedRow: ClaimedRow = {
       id: 61, ai_started_at: null, crm_lead_id: 'crm1', bot_outcome: null,
-      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: '2026-08-01T15:00:00Z',
       // Un sollecito è già partito: la nota di Noemi è dovuta (serveNoemi in
       // gdo-context-note.ts), così la contextNote la porta davvero e non solo
@@ -1219,7 +1232,7 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
   it('non marca Noemi se il modello non l\'ha nominata', async () => {
     const claimedRow: ClaimedRow = {
       id: 62, ai_started_at: null, crm_lead_id: 'crm1', bot_outcome: null,
-      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: '2026-08-01T15:00:00Z',
     };
     const rows: FakeMsgRow[] = [
@@ -1240,7 +1253,7 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
   it('il lead conferma il video prima di qualunque sollecito: si rigenera per infilarci Noemi e si manda SOLO quella risposta', async () => {
     const claimedRow: ClaimedRow = {
       id: 63, ai_started_at: null, crm_lead_id: 'crm1', bot_outcome: null,
-      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: '2026-08-01T15:00:00Z',
       // gdo_video_followups_sent resta a 0 (default): il lead risponde prima che
       // parta il primo sollecito. Senza la rigenerazione, serveNoemi non
@@ -1275,7 +1288,7 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
   it('Noemi è già stata spiegata: la conferma del video non fa scattare una seconda chiamata al modello', async () => {
     const claimedRow: ClaimedRow = {
       id: 64, ai_started_at: null, crm_lead_id: 'crm1', bot_outcome: null,
-      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: '2026-08-01T15:00:00Z',
       gdo_noemi_reminded_at: '2026-08-01T16:00:00Z',
     };
@@ -1303,7 +1316,7 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
     // mentre al CRM parte la nota di disdetta.
     const claimedRow: ClaimedRow = {
       id: 67, ai_started_at: null, crm_lead_id: 'crm1', bot_outcome: null,
-      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: '2026-08-01T15:00:00Z',
       gdo_video_followups_sent: 1,
     };
@@ -1329,7 +1342,7 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
   it('video visto E passaggio umano nello stesso turno: nessuna rigenerazione', async () => {
     const claimedRow: ClaimedRow = {
       id: 68, ai_started_at: null, crm_lead_id: 'crm1', bot_outcome: null,
-      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: '2026-08-01T15:00:00Z',
       gdo_video_followups_sent: 1,
     };
@@ -1353,7 +1366,7 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
   it('la rigenerazione per Noemi fallisce con un eccezione: si manda comunque la prima risposta, nessuna perdita', async () => {
     const claimedRow: ClaimedRow = {
       id: 65, ai_started_at: null, crm_lead_id: 'crm1', bot_outcome: null,
-      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: '2026-08-01T15:00:00Z',
     };
     const rows: FakeMsgRow[] = [
@@ -1380,7 +1393,7 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
   it('la rigenerazione per Noemi torna una risposta vuota: si manda comunque la prima', async () => {
     const claimedRow: ClaimedRow = {
       id: 66, ai_started_at: null, crm_lead_id: 'crm1', bot_outcome: null,
-      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_agenda_at: '2026-08-01T14:00:00Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: '2026-08-01T15:00:00Z',
     };
     const rows: FakeMsgRow[] = [
@@ -2800,7 +2813,7 @@ describe('drainMarioReplies — iscritto dopo la live (PO 25/09)', () => {
 });
 
 describe('drainMarioReplies — funnel Professioni: la scheda del corso (Task 7)', () => {
-  const VIDEO = 'https://corso.feniceacademy.it/conferenza-bx';
+  const VIDEO = 'https://lp.feniceacademy.it/vsl-conferenza-bx';
   const BASE = 'https://bot.example.test';
   const PDF = `${BASE}/schede/copywriter.pdf`;
   const INGRESSO: FakeMsgRow = {
@@ -3213,7 +3226,7 @@ ${VIDEO}`,
 });
 
 describe('drainMarioReplies — recap GDO al posto della bolla del video', () => {
-  const VIDEO = 'https://corso.feniceacademy.it/conferenza-bx';
+  const VIDEO = 'https://lp.feniceacademy.it/vsl-conferenza-bx';
   // Date relative ad adesso: il recap esce solo dentro la finestra di 24h dall'ultimo
   // messaggio del lead e con la call ad almeno un'ora di distanza.
   const fra = (ms: number) => new Date(Date.now() + ms).toISOString();
@@ -3325,7 +3338,7 @@ describe('drainMarioReplies — recap GDO al posto della bolla del video', () =>
 });
 
 describe('drainMarioReplies — riscaldamento del lead GDO dopo il recap (domande scritte dal codice)', () => {
-  const VIDEO = 'https://corso.feniceacademy.it/conferenza-bx';
+  const VIDEO = 'https://lp.feniceacademy.it/vsl-conferenza-bx';
   const fra = (ms: number) => new Date(Date.now() + ms).toISOString();
   const CALL = fra(2 * 24 * 3600_000);
   const RECAP: FakeMsgRow = { direction: 'out', body: 'Luca, ti riassumo tutto...', template_sid: null, created_at: fra(-30 * 60_000) };
@@ -3634,7 +3647,7 @@ describe('drainMarioReplies — riscaldamento del lead GDO dopo il recap (domand
 // tag di Mario; mai in autonomia, mai nel postino o nel lancio, e la chat resta del suo funnel.
 describe('drainMarioReplies — brochure su richiesta fuori dal funnel Professioni', () => {
   const BASE = 'https://bot.example.test';
-  const VIDEO = 'https://corso.feniceacademy.it/conferenza-bx';
+  const VIDEO = 'https://lp.feniceacademy.it/vsl-conferenza-bx';
   const APERTURA: FakeMsgRow = { direction: 'out', body: 'Ciao, sono Mario di Fenice', template_sid: null, created_at: '2026-10-28T09:00:00Z' };
   const msg = (direction: 'in' | 'out', body: string, min: number): FakeMsgRow => ({
     direction, body, template_sid: null, created_at: new Date(Date.parse('2026-10-28T10:00:00Z') + min * 60_000).toISOString(),
@@ -3743,7 +3756,7 @@ describe('drainMarioReplies — brochure su richiesta fuori dal funnel Professio
 });
 
 describe('drainMarioReplies — il bot sposta la call del lead GDO (PO 28/10/2026)', () => {
-  const VIDEO = 'https://corso.feniceacademy.it/conferenza-bx';
+  const VIDEO = 'https://lp.feniceacademy.it/vsl-conferenza-bx';
   const fra = (ms: number) => new Date(Date.now() + ms).toISOString();
   const CALL = fra(2 * 24 * 3600_000);
   const RECAP: FakeMsgRow = { direction: 'out', body: 'Luca, ti riassumo tutto...', template_sid: null, created_at: fra(-30 * 60_000) };
@@ -4172,7 +4185,7 @@ describe('drainMarioReplies — il bot sposta la call del lead GDO (PO 28/10/202
 });
 
 describe('drainMarioReplies — il bot sposta anche le call che ha fissato lui (PO 29/10/2026)', () => {
-  const VIDEO = 'https://corso.feniceacademy.it/conferenza-dx';
+  const VIDEO = 'https://lp.feniceacademy.it/vsl-conferenza-dx';
   const fra = (ms: number) => new Date(Date.now() + ms).toISOString();
   const CALL = fra(2 * 24 * 3600_000);
   const FATTO: FakeMsgRow = { direction: 'out', body: `Ci siamo! Guarda il video prima 👉 ${VIDEO}`, template_sid: null, created_at: fra(-26 * 3600_000) };
@@ -4443,7 +4456,7 @@ describe('drainMarioReplies — funnel Black Friday (PO 06/11/2026)', () => {
     const { supabase } = makeDrainSupabase(riga({
       professione: 'copywriter', scheda_inviata_at: '2026-10-20T10:00:00Z',
       lancio_slug: 'webdev-2026-10', lancio_fase: 'chiuso', crm_funnel: 'Lancio Web Dev AI',
-      gdo_agenda_at: '2026-09-17T12:37:38Z', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx', gdo_video_sent_at: '2026-09-17T14:38:02Z',
+      gdo_agenda_at: '2026-09-17T12:37:38Z', gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx', gdo_video_sent_at: '2026-09-17T14:38:02Z',
     }), [
       { direction: 'out', body: 'Ciao, sono Marta', template_sid: null, created_at: '2026-09-17T12:00:00Z' },
       FRASE,

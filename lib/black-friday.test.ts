@@ -188,7 +188,7 @@ describe('blackFridayContextNote', () => {
   });
   it('VSL al posto dei video classici solo se c\'e\' il link', () => {
     expect(tutte[0]).toContain(VSL);
-    expect(tutte[0]).toContain('al posto dei quattro link conferenza-*');
+    expect(tutte[0]).toContain('al posto dei quattro link vsl-conferenza-*');
     expect(tutte[1]).not.toContain('conferenza-*');
   });
   it('chiusura presunta: nessun condizionale sulla chiusura nelle istruzioni positive', () => {

@@ -5,6 +5,7 @@ import { firstNameOf } from './name';
 import { giornoRoma, oraRoma, romeDayKey, romeHour, romeMinute, sameInstant } from './rome-time';
 import { parlaDiDisdireOSpostare } from './gdo-warmup';
 import { FASCE, oreAffollate, oreDaProporre, type OreOccupate } from './ore-occupate';
+import { linkVideoAggiornato } from './outbound-sanitize';
 
 /**
  * Il bot sposta lui la call di un lead GDO (PO 28/10/2026, contratto v1.9 esito
@@ -471,8 +472,9 @@ export function richiamoNonESpostamento(i: {
   return i.soloPresaDAtto || FRASE_CHE_CONFERMA.test(normalizzaFrase(i.testoLead));
 }
 
-// Anche la VSL dell'offerta (funnel Black Friday e lead evergreen dal 10/11/2026).
-const LINK_VIDEO_RE = /https?:\/\/(?:corso\.feniceacademy\.it\/conferenza-[A-Za-z0-9_-]+|lp\.feniceacademy\.it\/vsl-offerta[A-Za-z0-9_\/-]*)/g;
+// Anche la VSL dell'offerta (funnel Black Friday e lead evergreen dal 10/11/2026) e i
+// video nuovi `lp.feniceacademy.it/vsl-conferenza-*` (titolare 28/11/2026).
+const LINK_VIDEO_RE = /https?:\/\/(?:corso\.feniceacademy\.it\/conferenza-[A-Za-z0-9_-]+|lp\.feniceacademy\.it\/vsl-conferenza-[A-Za-z0-9_-]+|lp\.feniceacademy\.it\/vsl-offerta[A-Za-z0-9_\/-]*)/g;
 
 /**
  * L'ultimo link del video uscito in chat (call fissate dal bot, che non hanno
@@ -484,7 +486,8 @@ export function ultimoLinkVideo(rows: { direction: string; body?: string | null 
     const r = rows[i];
     if (r.direction !== 'out' || !r.body) continue;
     const trovati = r.body.match(LINK_VIDEO_RE);
-    if (trovati && trovati.length > 0) return trovati[trovati.length - 1];
+    // Un vecchio conferenza-* in cronologia si rimanda col link nuovo.
+    if (trovati && trovati.length > 0) return linkVideoAggiornato(trovati[trovati.length - 1]);
   }
   return null;
 }

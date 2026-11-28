@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { VSL_OFFERTA_PATH } from '@/lib/black-friday';
+import { VIDEO_CONFERENZA_ILIKE } from '@/lib/outbound-sanitize';
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { sendTemplateAndLog } from '@/lib/messaging';
 import {
@@ -227,8 +228,9 @@ async function promemoriaBot(supabase: Supa, now: number): Promise<EsitoRamo> {
           .eq('payload->>conversationId', String(c.id))
           .limit(1);
 
-        // Il video e' un conferenza-* oppure la VSL dell'offerta (funnel Black Friday e,
-        // dal 10/11/2026, lead evergreen): vale l'ultimo dei due.
+        // Il video e' un conferenza-* (vecchio corso.feniceacademy.it/conferenza-* o, dal
+        // 28/11/2026, lp.feniceacademy.it/vsl-conferenza-*) oppure la VSL dell'offerta
+        // (funnel Black Friday e, dal 10/11/2026, lead evergreen): vale l'ultimo.
         const ultimoVideo = async (pattern: string) => (await supabase
           .from('messages')
           .select('created_at')
@@ -238,11 +240,11 @@ async function promemoriaBot(supabase: Supa, now: number): Promise<EsitoRamo> {
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()).data as { created_at: string } | null;
-        const [videoConferenza, videoVsl] = await Promise.all([
-          ultimoVideo('%corso.feniceacademy.it/conferenza-%'),
+        const videoTrovati = await Promise.all([
+          ...VIDEO_CONFERENZA_ILIKE.map((p) => ultimoVideo(p)),
           ultimoVideo(`%${VSL_OFFERTA_PATH}%`),
         ]);
-        const videoMsg = [videoConferenza, videoVsl]
+        const videoMsg = videoTrovati
           .filter((v): v is { created_at: string } => !!v?.created_at)
           .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ?? null;
 

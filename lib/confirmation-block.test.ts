@@ -134,6 +134,30 @@ describe('le costanti del blocco restano allineate al prompt di Mario', () => {
   it('il pitch del video iniettato e quello scritto nel prompt', () => {
     expect(prompt).toContain(normalizza(VIDEO_PITCH_TEXT));
   });
+
+  it('il manuale di Mario manda solo i quattro link nuovi (titolare 28/11/2026)', () => {
+    for (const l of ['vsl-conferenza-ax', 'vsl-conferenza-bx', 'vsl-conferenza-dx', 'vsl-conferenza-ex']) {
+      expect(MARIO_SYSTEM_PROMPT).toContain(`https://lp.feniceacademy.it/${l}`);
+    }
+    expect(MARIO_SYSTEM_PROMPT).not.toContain('corso.feniceacademy.it/conferenza-');
+  });
+});
+
+describe('containsVideoLink: link video nuovi e vecchi (titolare 28/11/2026)', () => {
+  it('riconosce i quattro link nuovi', () => {
+    for (const l of ['ax', 'bx', 'dx', 'ex']) {
+      expect(containsVideoLink(`guarda 👉 https://lp.feniceacademy.it/vsl-conferenza-${l}`)).toBe(true);
+    }
+  });
+  it('riconosce ancora i vecchi e il Black Summer nelle chat gia aperte', () => {
+    expect(containsVideoLink('guarda https://corso.feniceacademy.it/conferenza-axmsbn9r50')).toBe(true);
+    expect(containsVideoLink('guarda https://corso.feniceacademy.it/conferenza-ex')).toBe(true);
+    expect(containsVideoLink('guarda https://corso.feniceacademy.it/conferenza-black-summer')).toBe(true);
+  });
+  it('la VSL dell offerta non e un video conferenza senza extra, e il JotForm nemmeno', () => {
+    expect(containsVideoLink('guarda https://lp.feniceacademy.it/vsl-offerta-black-friday')).toBe(false);
+    expect(containsVideoLink('https://form.jotform.com/240755654585063')).toBe(false);
+  });
 });
 
 describe('blocco di conferma con un video extra', () => {

@@ -15,7 +15,7 @@ import { sendFreeText } from './twilio';
 import { marioDelayMs } from './mario-latency';
 import { splitMarioMessages } from './mario-split';
 import { ensureConfirmationBlock, containsVideoLink } from './confirmation-block';
-import { unknownFeniceLinks } from './outbound-sanitize';
+import { linkVideoAggiornato, unknownFeniceLinks } from './outbound-sanitize';
 import { generateBotReport } from './bot-report';
 import { registraEsitoSenzaLeadId, sendOutcome, inviaNotaAlCrm } from './bot-outcome';
 import { stopDalCrmPerLead, stopInRispostaPerChat, vuolePassaggioAUmano } from './stop-crm';
@@ -686,7 +686,9 @@ export async function drainMarioReplies(
   // Da quando conta la call per dire quando chiama Noemi: agenda o ultimo spostamento.
   // `let`: lo spostamento fatto dal bot (lib/gdo-spostamento.ts) lo riporta ad adesso.
   let fissatoIlGdo = fissatoIlDi(gdo);
-  const gdoVideoUrl = gdo.gdo_video_url ?? null;
+  // Le chat arruolate prima del 28/11/2026 hanno in colonna il vecchio conferenza-*: il
+  // bot manda sempre il nuovo corrispondente (vsl-conferenza-*, stesso video).
+  const gdoVideoUrl = linkVideoAggiornato(gdo.gdo_video_url ?? null);
   // La chat ha ricevuto un'agenda GDO. Se il turno e' davvero del postino lo decide il giro
   // (`postino` nel ciclo qui sotto): il funnel Professioni vince su un'agenda gia' passata.
   const agendaGdo = gdoAgendaAt !== null;

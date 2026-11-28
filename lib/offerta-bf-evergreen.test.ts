@@ -46,6 +46,15 @@ describe('a chi vale', () => {
     expect(haVideoConferenza(rows)).toBe(true);
     expect(offertaBfEvergreenVale({ ...base, rows })).toBe(false);
   });
+  it('vale anche per i link nuovi lp.feniceacademy.it/vsl-conferenza-* (titolare 28/11/2026)', () => {
+    const rows = [{ direction: 'out', body: 'guarda questo video 👉 https://lp.feniceacademy.it/vsl-conferenza-ax' }];
+    expect(haVideoConferenza(rows)).toBe(true);
+    expect(offertaBfEvergreenVale({ ...base, rows })).toBe(false);
+  });
+  it('la VSL dell\'offerta (vsl-offerta) non conta come video conferenza', () => {
+    const rows = [{ direction: 'out', body: 'guarda 👉 https://lp.feniceacademy.it/vsl-offerta-black-friday' }];
+    expect(haVideoConferenza(rows)).toBe(false);
+  });
   it('call fissata prima del 10/11 (senza evento): no; fissata con l\'offerta: si', () => {
     expect(offertaBfEvergreenVale({ ...base, esitoInPiedi: 'APPUNTAMENTO' })).toBe(false);
     expect(offertaBfEvergreenVale({ ...base, esitoInPiedi: 'APPUNTAMENTO', giaPresentata: true })).toBe(true);
@@ -73,7 +82,7 @@ describe('nota per il lead evergreen', () => {
   });
   it('VSL al posto dei conferenza-*, senza durata', () => {
     expect(t).toContain(VSL);
-    expect(t).toContain('i quattro link conferenza-* per questo lead NON esistono');
+    expect(t).toContain('i quattro link vsl-conferenza-* per questo lead NON esistono');
     expect(t).toContain('niente "20 minuti"');
   });
   it('flusso e tono del manuale restano', () => expect(t).toContain('non riscrivere il resto'));
@@ -84,7 +93,7 @@ describe('nota per il lead evergreen', () => {
   it('call gia\' fissata: niente nuova proposta, video solo la VSL', () => {
     const c = offertaBfEvergreenContextNote({ vslLink: VSL, settings, nowMs: OGGI, callGiaFissata: true });
     expect(c).toContain("CALL GIA' FISSATA");
-    expect(c).toContain('i quattro link conferenza-* per questo lead NON esistono');
+    expect(c).toContain('i quattro link vsl-conferenza-* per questo lead NON esistono');
     expect(c).not.toContain('NEL PITCH');
   });
 });
@@ -108,6 +117,21 @@ describe('rete di sicurezza sul video', () => {
     expect(r.sostituiti).toBe(1);
     expect(r.parts[1]).toBe(`*Prima della videochiamata guarda questo video* 👉 ${VSL}`);
     expect(r.parts[0]).toBe('Perfetto, ci siamo');
+  });
+  it('anche un link nuovo vsl-conferenza-* del modello diventa la VSL (titolare 28/11/2026)', () => {
+    const r = videoConferenzaInVsl([
+      '*Prima della videochiamata guarda questo video*, dura 20 minuti 👉 https://lp.feniceacademy.it/vsl-conferenza-dx',
+      'e se preferisci https://corso.feniceacademy.it/conferenza-bx',
+    ], VSL);
+    expect(r.sostituiti).toBe(2);
+    expect(r.parts[0]).toBe(`*Prima della videochiamata guarda questo video* 👉 ${VSL}`);
+    expect(r.parts[1]).toBe(`e se preferisci ${VSL}`);
+  });
+  it('la VSL dell\'offerta (vsl-offerta) non e\' un conferenza: resta com\'e\'', () => {
+    const vslOfferta = 'https://lp.feniceacademy.it/vsl-offerta-black-friday';
+    const r = videoConferenzaInVsl([`guarda 👉 ${vslOfferta}`], VSL);
+    expect(r.sostituiti).toBe(0);
+    expect(r.parts).toEqual([`guarda 👉 ${vslOfferta}`]);
   });
   it('senza conferenza non tocca niente', () => {
     const r = videoConferenzaInVsl([`guarda 👉 ${VSL}`], VSL);

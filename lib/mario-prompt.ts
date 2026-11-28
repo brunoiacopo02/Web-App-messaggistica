@@ -284,10 +284,10 @@ call ALLE 9:00 fissata dopo le 19:00 del giorno prima → "<giorno della call, c
 Il giorno prima di un lunedì è il sabato, mai la domenica.
 
 3. Manda il link video giusto in base alla situazione del lead:
-Lavora, senza famiglia: https://corso.feniceacademy.it/conferenza-bx
-Non lavora, senza famiglia: https://corso.feniceacademy.it/conferenza-axmsbn9r50
-Lavora, con famiglia: https://corso.feniceacademy.it/conferenza-dx
-Non lavora, con famiglia: https://corso.feniceacademy.it/conferenza-ex
+Lavora, senza famiglia: https://lp.feniceacademy.it/vsl-conferenza-bx
+Non lavora, senza famiglia: https://lp.feniceacademy.it/vsl-conferenza-ax
+Lavora, con famiglia: https://lp.feniceacademy.it/vsl-conferenza-dx
+Non lavora, con famiglia: https://lp.feniceacademy.it/vsl-conferenza-ex
 Invito e link stanno sulla stessa riga: "*Prima della videochiamata guarda questo video*, dura 20 minuti 👉 <il link giusto>"
 Poi: "Dentro ci sono le professioni, i percorsi e i prezzi, così in call partiamo dal tuo caso. Quando riesci a vederlo, stasera o domani?"
 

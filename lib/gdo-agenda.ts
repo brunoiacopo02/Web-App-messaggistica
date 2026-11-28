@@ -6,6 +6,7 @@
 import type { GdoVariant } from './bot-contract';
 import type { LancioSettings } from './lancio-settings';
 import { firstNameOf, templateName } from './name';
+import { VIDEO_EVERGREEN } from './outbound-sanitize';
 
 /** Form di prenotazione: lo stesso del bot, confermato dal CRM (28/07). */
 export const BOOKING_LINK = 'https://form.jotform.com/240755654585063';
@@ -15,12 +16,9 @@ export const BOOKING_LINK = 'https://form.jotform.com/240755654585063';
  *  dei template perché le chat vecchie ce l'hanno in cronologia. */
 export const BLACK_SUMMER_LINK = 'https://corso.feniceacademy.it/conferenza-black-summer';
 
-const VIDEO_BY_PROFILO = {
-  lavora: 'https://corso.feniceacademy.it/conferenza-bx',
-  nonLavora: 'https://corso.feniceacademy.it/conferenza-axmsbn9r50',
-  lavoraFamiglia: 'https://corso.feniceacademy.it/conferenza-dx',
-  nonLavoraFamiglia: 'https://corso.feniceacademy.it/conferenza-ex',
-} as const;
+// I quattro video evergreen nuovi (titolare 28/11/2026): la fonte è una sola,
+// lib/outbound-sanitize.ts, insieme alla mappa dai vecchi link.
+const VIDEO_BY_PROFILO = VIDEO_EVERGREEN;
 
 /** Il pezzo di `LancioSettings` che serve qui: il modulo resta client-safe e puro.
  *  L'import da `lancio-settings` è e deve restare un `import type` — quel modulo ha un

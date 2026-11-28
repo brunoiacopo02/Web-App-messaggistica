@@ -527,7 +527,7 @@ describe('enrollGdoLeadAsPostino — arruolamento in modalità postino', () => {
       crm_lead_id: 'gdo-1',
       crm_funnel: 'Nome funnel',
       gdo_agenda_esito: 'inviato',
-      gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+      gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
       gdo_video_sent_at: null,
     });
     expect(calls.updates[0].gdo_agenda_at).toBeTruthy();
@@ -585,7 +585,7 @@ describe('enrollGdoLeadAsPostino — arruolamento in modalità postino', () => {
       variant: { lavora: true, haFamiglia: true, offertaDelMese: false },
     });
 
-    expect(calls.updates[0].gdo_video_url).toBe('https://corso.feniceacademy.it/conferenza-dx');
+    expect(calls.updates[0].gdo_video_url).toBe('https://lp.feniceacademy.it/vsl-conferenza-dx');
   });
 
   it('invio fallito → ok:false, esito fallito sulla riga (il GDO può ritentare), event send_error', async () => {
