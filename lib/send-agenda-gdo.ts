@@ -11,6 +11,7 @@ import {
   type SendAgendaEsito,
 } from './gdo-agenda';
 import { getLancioSettings } from './lancio-settings';
+import { linkVideoAggiornato } from './outbound-sanitize';
 import { toE164 } from './phone';
 
 type Supa = ReturnType<typeof getSupabaseAdmin>;
@@ -128,7 +129,9 @@ export async function runSendAgenda(
     // si rimanda comunque — il lead riceverebbe due volte lo stesso testo — ma il video
     // che parte alla sua risposta dev'essere quello giusto. Senza link corretto (offerta
     // del mese non impostata) non c'è niente da correggere: il video vecchio resta.
-    if (precedente.gdo_video_url && videoCorretto && videoCorretto !== precedente.gdo_video_url) {
+    // Il vecchio conferenza-* in colonna (prima del 28/11/2026) vale come il suo nuovo:
+    // stessa variante, nessuna correzione.
+    if (precedente.gdo_video_url && videoCorretto && videoCorretto !== linkVideoAggiornato(precedente.gdo_video_url)) {
       if (precedente.gdo_video_sent_at) {
         // Correzione tardiva: il lead ha già in mano il video sbagliato. Riscrivere la
         // colonna non lo rimedierebbe e nasconderebbe il problema al GDO.

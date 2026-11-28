@@ -65,7 +65,9 @@ export async function leggiSettingsOffertaBfEvergreen(supabase: Supa): Promise<S
   };
 }
 
-const VIDEO_CONFERENZA = /corso\.feniceacademy\.it\/conferenza-/i;
+// Vecchi `corso.feniceacademy.it/conferenza-*` e nuovi `lp.feniceacademy.it/vsl-conferenza-*`
+// (titolare 28/11/2026). La VSL dell'offerta (`lp.feniceacademy.it/vsl-offerta...`) no.
+const VIDEO_CONFERENZA = /(?:corso\.feniceacademy\.it\/conferenza-|lp\.feniceacademy\.it\/vsl-conferenza-)/i;
 
 /** In chat e' gia' uscito un video conferenza-* (nostro o del GDO): non se ne manda un secondo. */
 export function haVideoConferenza(rows: readonly { direction: string; body: string | null }[]): boolean {
@@ -115,7 +117,7 @@ export function offertaBfEvergreenContextNote(i: {
   const vsl = i.vslLink.trim();
   const righe = [
     "OFFERTA BLACK FRIDAY ATTIVA (vale anche per questo lead, che NON e' arrivato dal Black Friday): fino a fine mese c'e' un'offerta sui nostri percorsi e gliela presenti quando arrivi al pitch. Il flusso, le fasi, le domande e il tono restano quelli del manuale: aggiungi l'offerta, non riscrivere il resto.",
-    `REGOLA SUL VIDEO, PREVALE SUL MANUALE: per questo lead il video e' UNO SOLO, quello dell'offerta Black Friday: ${vsl} . Nel passaggio 3 della CONFERMA POST-APPUNTAMENTO e in ogni altro punto in cui manderesti un video usi SOLO questo link: i quattro link conferenza-* per questo lead NON esistono, non scriverli mai. Non dire quanto dura (niente "20 minuti").`,
+    `REGOLA SUL VIDEO, PREVALE SUL MANUALE: per questo lead il video e' UNO SOLO, quello dell'offerta Black Friday: ${vsl} . Nel passaggio 3 della CONFERMA POST-APPUNTAMENTO e in ogni altro punto in cui manderesti un video usi SOLO questo link: i quattro link vsl-conferenza-* per questo lead NON esistono, non scriverli mai. Non dire quanto dura (niente "20 minuti").`,
     ...righeFattiOffertaBlackFriday({ posti, scadenza }),
   ];
   if (i.callGiaFissata) {
@@ -139,7 +141,7 @@ export function offertaBfEvergreenContextNote(i: {
   return righe.join('\n');
 }
 
-const LINK_CONFERENZA_G = /https?:\/\/corso\.feniceacademy\.it\/conferenza-[A-Za-z0-9_-]*/g;
+const LINK_CONFERENZA_G = /https?:\/\/(?:corso\.feniceacademy\.it\/conferenza-|lp\.feniceacademy\.it\/vsl-conferenza-)[A-Za-z0-9_-]*/g;
 const DURATA_20 = /,?\s*dura\s+20\s+minuti/gi;
 
 /**

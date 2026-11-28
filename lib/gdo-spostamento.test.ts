@@ -262,8 +262,18 @@ describe('origine dello spostamento (PO 29/10/2026)', () => {
       { direction: 'out', body: 'guarda https://corso.feniceacademy.it/conferenza-bx prima' },
       { direction: 'in', body: 'https://corso.feniceacademy.it/conferenza-zz' },
       { direction: 'out', body: 'ok a domani' },
-    ])).toBe('https://corso.feniceacademy.it/conferenza-bx');
+    // Il vecchio link in cronologia si riconosce, ma si rimanda il nuovo (titolare 28/11/2026).
+    ])).toBe('https://lp.feniceacademy.it/vsl-conferenza-bx');
     expect(ultimoLinkVideo([{ direction: 'out', body: 'niente link' }])).toBeNull();
+  });
+  it('riconosce i link nuovi lp.feniceacademy.it/vsl-conferenza-*', () => {
+    expect(ultimoLinkVideo([
+      { direction: 'out', body: 'guarda 👉 https://lp.feniceacademy.it/vsl-conferenza-ex' },
+      { direction: 'out', body: 'a domani' },
+    ])).toBe('https://lp.feniceacademy.it/vsl-conferenza-ex');
+    expect(ultimoLinkVideo([
+      { direction: 'out', body: 'https://corso.feniceacademy.it/conferenza-axmsbn9r50' },
+    ])).toBe('https://lp.feniceacademy.it/vsl-conferenza-ax');
   });
   it('la VSL dell\'offerta conta come video (Black Friday e lead evergreen, PO 10/11/2026)', () => {
     expect(ultimoLinkVideo([

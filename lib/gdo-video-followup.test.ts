@@ -338,7 +338,8 @@ describe('inviaBolleSollecito', () => {
 
 describe('mappa dei template video', () => {
   it('copre tutte e cinque le varianti', () => {
-    expect(Object.keys(VIDEO_TEMPLATE_ENV_BY_LINK)).toHaveLength(5);
+    expect(Object.keys(VIDEO_TEMPLATE_ENV_BY_LINK)).toHaveLength(9); // 4 nuovi + 4 vecchi (chat già arruolate) + Black Summer
+    expect(new Set(Object.values(VIDEO_TEMPLATE_ENV_BY_LINK)).size).toBe(5);
     expect(Object.values(VIDEO_TEMPLATE_ENV_BY_LINK)).toContain('VIDEO_GDO_OFFERTA_SID');
   });
 });
@@ -362,6 +363,19 @@ describe('videoTemplateEnvForLink — il link dell\'offerta è dinamico, il temp
     expect(videoTemplateEnvForLink('https://corso.feniceacademy.it/boh', offerta)).toBeUndefined();
     expect(videoTemplateEnvForLink(null, offerta)).toBeUndefined();
     expect(videoTemplateEnvForLink(offerta, null)).toBeUndefined();
+  });
+  it('link nuovi e vecchi (chat gia arruolate) puntano alle stesse env (titolare 28/11/2026)', () => {
+    const coppie: [string, string, string][] = [
+      ['https://lp.feniceacademy.it/vsl-conferenza-bx', 'https://corso.feniceacademy.it/conferenza-bx', 'VIDEO_GDO_LAVORA_SID'],
+      ['https://lp.feniceacademy.it/vsl-conferenza-ax', 'https://corso.feniceacademy.it/conferenza-axmsbn9r50', 'VIDEO_GDO_NONLAVORA_SID'],
+      ['https://lp.feniceacademy.it/vsl-conferenza-dx', 'https://corso.feniceacademy.it/conferenza-dx', 'VIDEO_GDO_LAVORA_FAMIGLIA_SID'],
+      ['https://lp.feniceacademy.it/vsl-conferenza-ex', 'https://corso.feniceacademy.it/conferenza-ex', 'VIDEO_GDO_NONLAVORA_FAMIGLIA_SID'],
+    ];
+    for (const [nuovo, vecchio, env] of coppie) {
+      expect(videoTemplateEnvForLink(nuovo, offerta)).toBe(env);
+      expect(videoTemplateEnvForLink(vecchio, offerta)).toBe(env);
+    }
+    expect(videoTemplateEnvForLink('https://lp.feniceacademy.it/vsl-conferenza-zz', offerta)).toBeUndefined();
   });
 });
 

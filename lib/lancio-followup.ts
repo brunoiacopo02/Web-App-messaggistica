@@ -345,7 +345,7 @@ export function lancioStandardContextNote(videoLiveLink: string | null): string 
   return [
     'CONTESTO LANCIO WEB DEVELOPER AI: questo lead era iscritto alla live del percorso Web Developer AI e ha risposto al nostro messaggio del giorno dopo.',
     `Il video di preparazione da mandargli e' UNO SOLO ed e' la registrazione della live: ${link}`,
-    "Usa questo link al posto dei quattro link conferenza-* del blocco sul video, in ogni punto in cui manderesti il video. Non chiedere se lavora o ha famiglia per scegliere il video: il video e' questo.",
+    "Usa questo link al posto dei quattro link vsl-conferenza-* del blocco sul video, in ogni punto in cui manderesti il video. Non chiedere se lavora o ha famiglia per scegliere il video: il video e' questo.",
     // PO 06/10/2026: prima l'appuntamento, poi il video. La riga di prima ("mandaglielo
     // subito, anche prima di fissare la call") faceva partire il video a chiunque
     // rispondesse al follow-up e poi "scrivimi FATTO": il lead restava parcheggiato.
@@ -389,7 +389,7 @@ export function pulsanteDopoNotteContextNote(i: {
   if (link) {
     righe.push(
       `Il video di preparazione da mandargli e' UNO SOLO ed e' la registrazione della live: ${link}`,
-      "Usa questo link al posto dei quattro link conferenza-* del blocco sul video, in ogni punto in cui manderesti il video. Non chiedere se lavora o ha famiglia per scegliere il video: il video e' questo.",
+      "Usa questo link al posto dei quattro link vsl-conferenza-* del blocco sul video, in ogni punto in cui manderesti il video. Non chiedere se lavora o ha famiglia per scegliere il video: il video e' questo.",
     );
   }
   righe.push("Per il resto il flusso e' quello standard: fissa la call con il consulente come sempre.");
@@ -414,7 +414,7 @@ export function iscrittoDopoLiveContextNote(videoLiveLink: string | null): strin
     righe.push(
       "Nel tuo primo messaggio digli che la live c'e' gia' stata e che gli mandi la registrazione, poi fissa la call.",
       `Il video di preparazione da mandargli e' UNO SOLO ed e' la registrazione della live: ${link}`,
-      "Usa questo link al posto dei quattro link conferenza-* del blocco sul video, in ogni punto in cui manderesti il video. Non chiedere se lavora o ha famiglia per scegliere il video: il video e' questo.",
+      "Usa questo link al posto dei quattro link vsl-conferenza-* del blocco sul video, in ogni punto in cui manderesti il video. Non chiedere se lavora o ha famiglia per scegliere il video: il video e' questo.",
     );
   } else {
     righe.push(
@@ -449,7 +449,7 @@ export function linkSviluppatoreContextNote(i: { videoLiveLink: string | null; e
   if (link) {
     righe.push(
       `Il video di preparazione da mandargli e' UNO SOLO ed e' la registrazione della live: ${link}`,
-      "Usa questo link al posto dei quattro link conferenza-* del blocco sul video, in ogni punto in cui manderesti il video. Non chiedere se lavora o ha famiglia per scegliere il video: il video e' questo.",
+      "Usa questo link al posto dei quattro link vsl-conferenza-* del blocco sul video, in ogni punto in cui manderesti il video. Non chiedere se lavora o ha famiglia per scegliere il video: il video e' questo.",
     );
   }
   righe.push("Per il resto il flusso e' quello standard: fissa la call con il consulente come sempre.");

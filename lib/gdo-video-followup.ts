@@ -1,4 +1,5 @@
 import { BLACK_SUMMER_LINK } from './gdo-agenda';
+import { VIDEO_EVERGREEN } from './outbound-sanitize';
 import type { MarioTurn } from './mario';
 
 /**
@@ -187,8 +188,19 @@ export async function inviaBolleSollecito(parts: string[], deps: BolleDeps): Pro
 /**
  * Quale variabile d'ambiente contiene il template video per un dato link.
  * Fail-closed: un link non in mappa, o una env vuota, non produce nessun invio.
+ *
+ * Dal 28/11/2026 i link nuovi `lp.feniceacademy.it/vsl-conferenza-*` puntano alle stesse
+ * env dei vecchi. I vecchi restano in mappa: le chat arruolate prima hanno ancora il
+ * vecchio in `gdo_video_url` e senza la chiave il sollecito col template salterebbe.
+ * Il testo dei template resta quello approvato (col link vecchio) finché il titolare
+ * non sostituisce i SID con i `_v3` (scripts/create-video-gdo-templates-v3.mjs).
  */
 export const VIDEO_TEMPLATE_ENV_BY_LINK: Record<string, string> = {
+  [VIDEO_EVERGREEN.lavora]: 'VIDEO_GDO_LAVORA_SID',
+  [VIDEO_EVERGREEN.nonLavora]: 'VIDEO_GDO_NONLAVORA_SID',
+  [VIDEO_EVERGREEN.lavoraFamiglia]: 'VIDEO_GDO_LAVORA_FAMIGLIA_SID',
+  [VIDEO_EVERGREEN.nonLavoraFamiglia]: 'VIDEO_GDO_NONLAVORA_FAMIGLIA_SID',
+  // Vecchi, per le chat già arruolate.
   'https://corso.feniceacademy.it/conferenza-bx': 'VIDEO_GDO_LAVORA_SID',
   'https://corso.feniceacademy.it/conferenza-axmsbn9r50': 'VIDEO_GDO_NONLAVORA_SID',
   'https://corso.feniceacademy.it/conferenza-dx': 'VIDEO_GDO_LAVORA_FAMIGLIA_SID',

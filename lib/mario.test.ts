@@ -49,7 +49,7 @@ describe('parseMarioReply', () => {
 
   it('ripara il link video spezzato prima di consegnare il testo visibile', () => {
     const r = parseMarioReply('Eccolo https://corso.feniceacademy.it/conferenza-ax msbn9r50 [APPUNTAMENTO_FISSATO]');
-    expect(r.visibleReply).toContain('https://corso.feniceacademy.it/conferenza-axmsbn9r50');
+    expect(r.visibleReply).toContain('https://lp.feniceacademy.it/vsl-conferenza-ax');
     expect(r.visibleReply).not.toContain('conferenza-ax msbn9r50');
     expect(r.appointmentFixed).toBe(true);
   });

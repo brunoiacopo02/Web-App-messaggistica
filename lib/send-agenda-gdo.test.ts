@@ -237,8 +237,8 @@ describe('runSendAgenda — correzione della variante entro la finestra di dedup
     return { now: () => t, sleep: async (ms: number) => { t += ms; } };
   };
   const treMinutiFa = new Date(ORA - 3 * 60_000).toISOString();
-  const BX = 'https://corso.feniceacademy.it/conferenza-bx';
-  const DX = 'https://corso.feniceacademy.it/conferenza-dx';
+  const BX = 'https://lp.feniceacademy.it/vsl-conferenza-bx';
+  const DX = 'https://lp.feniceacademy.it/vsl-conferenza-dx';
 
   it('stessa variante → deduplica secca, niente da correggere', async () => {
     const { supabase, calls } = makeSupabase({
@@ -249,6 +249,20 @@ describe('runSendAgenda — correzione della variante entro la finestra di dedup
 
     expect(res).toMatchObject({ deduplicato: true, varianteAggiornata: false });
     expect(calls.updates).toHaveLength(0);
+  });
+
+  // A cavallo del cambio link (titolare 28/11/2026) la colonna può avere il vecchio
+  // conferenza-bx: è la stessa variante del nuovo, non una correzione del GDO.
+  it('vecchio link della stessa variante in colonna → deduplica secca, nessuna falsa correzione', async () => {
+    const { supabase, calls } = makeSupabase({
+      convPrecedente: { id: 42, gdo_agenda_at: treMinutiFa, gdo_agenda_esito: 'consegnato', gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx', gdo_video_sent_at: new Date(ORA - 60_000).toISOString() },
+    });
+
+    const res = await runSendAgenda(supabase, PAYLOAD, conOrologio());
+
+    expect(res).toMatchObject({ deduplicato: true, varianteAggiornata: false });
+    expect(calls.updates).toHaveLength(0);
+    expect(calls.events.some((e) => e.type === 'gdo_variante_tardiva')).toBe(false);
   });
 
   // Il GDO sbaglia lavora/famiglia e corregge subito: l'agenda NON si rimanda (il lead
@@ -324,7 +338,7 @@ describe('runSendAgenda — l\'offerta del mese viene dalle impostazioni', () =>
         id: 42,
         gdo_agenda_at: new Date(Date.now() - 3 * 60_000).toISOString(),
         gdo_agenda_esito: 'consegnato',
-        gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+        gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
         gdo_video_sent_at: null,
       },
       settingsRows: righeOfferta,
@@ -370,7 +384,7 @@ describe('runSendAgenda — l\'offerta del mese viene dalle impostazioni', () =>
         id: 42,
         gdo_agenda_at: new Date(Date.now() - 3 * 60_000).toISOString(),
         gdo_agenda_esito: 'consegnato',
-        gdo_video_url: 'https://corso.feniceacademy.it/conferenza-bx',
+        gdo_video_url: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
         gdo_video_sent_at: null,
       },
     });
@@ -395,7 +409,7 @@ describe('runSendAgenda — l\'offerta del mese viene dalle impostazioni', () =>
     );
 
     expect(vi.mocked(enrollGdoLeadAsPostino).mock.calls.at(-1)![1]).toMatchObject({
-      gdoVideoUrl: 'https://corso.feniceacademy.it/conferenza-dx',
+      gdoVideoUrl: 'https://lp.feniceacademy.it/vsl-conferenza-dx',
     });
   });
 });

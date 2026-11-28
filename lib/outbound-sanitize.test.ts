@@ -1,15 +1,24 @@
 import { describe, it, expect } from 'vitest';
-import { sanitizeOutbound, unknownFeniceLinks, KNOWN_LINKS } from './outbound-sanitize';
+import {
+  sanitizeOutbound, unknownFeniceLinks, KNOWN_LINKS, linkVideoAggiornato, VIDEO_EVERGREEN, VIDEO_EVERGREEN_VECCHI_A_NUOVI,
+  VIDEO_CONFERENZA_ILIKE,
+} from './outbound-sanitize';
+
+// Dal 28/11/2026 un link vecchio scritto dal modello esce col link nuovo: la riparazione
+// dei vecchi spezzati resta, ma il risultato e' il nuovo corrispondente.
+const NUOVO_AX = 'https://lp.feniceacademy.it/vsl-conferenza-ax';
+const NUOVO_BX = 'https://lp.feniceacademy.it/vsl-conferenza-bx';
+const NUOVO_DX = 'https://lp.feniceacademy.it/vsl-conferenza-dx';
 
 describe('sanitizeOutbound: ripara i link noti spezzati dal modello', () => {
   it('richiude uno spazio dentro l URL del video lungo', () => {
     const t = 'Quando riesci a vederlo? 👉 https://corso.feniceacademy.it/conferenza-ax msbn9r50';
-    expect(sanitizeOutbound(t)).toBe('Quando riesci a vederlo? 👉 https://corso.feniceacademy.it/conferenza-axmsbn9r50');
+    expect(sanitizeOutbound(t)).toBe(`Quando riesci a vederlo? 👉 ${NUOVO_AX}`);
   });
 
   it('richiude piu spazi e tab dentro lo stesso URL', () => {
     const t = 'https://corso.feniceacademy.it/conferenza-ax\tmsbn9r 50 ecco';
-    expect(sanitizeOutbound(t)).toBe('https://corso.feniceacademy.it/conferenza-axmsbn9r50 ecco');
+    expect(sanitizeOutbound(t)).toBe(`${NUOVO_AX} ecco`);
   });
 
   it('ripara anche il link JotForm', () => {
@@ -17,15 +26,16 @@ describe('sanitizeOutbound: ripara i link noti spezzati dal modello', () => {
     expect(sanitizeOutbound(t)).toBe('Clicca qui 👉 https://form.jotform.com/240755654585063');
   });
 
-  it('non tocca gli URL gia corretti', () => {
-    for (const link of KNOWN_LINKS) {
+  it('non tocca gli URL gia corretti (tutti i noti tranne i quattro vecchi, che diventano i nuovi)', () => {
+    const vecchi = Object.keys(VIDEO_EVERGREEN_VECCHI_A_NUOVI);
+    for (const link of KNOWN_LINKS.filter((l) => !vecchi.includes(l))) {
       expect(sanitizeOutbound(`ecco ${link} ok`)).toBe(`ecco ${link} ok`);
     }
   });
 
   it('ricompone un link noto che il modello ha spezzato con un a-capo', () => {
     const t = 'Guardalo qui https://corso.feniceacademy.it/conferenza-\nbx';
-    expect(sanitizeOutbound(t)).toBe('Guardalo qui https://corso.feniceacademy.it/conferenza-bx');
+    expect(sanitizeOutbound(t)).toBe(`Guardalo qui ${NUOVO_BX}`);
   });
 
   it('non fonde due bolle che non ricompongono un link noto', () => {
@@ -42,7 +52,7 @@ describe('sanitizeOutbound: ripara i link noti spezzati dal modello', () => {
   });
 
   it('non confonde due URL noti diversi sulla stessa riga', () => {
-    const t = 'video https://corso.feniceacademy.it/conferenza-dx e form https://form.jotform.com/240755654585063';
+    const t = `video ${NUOVO_DX} e form https://form.jotform.com/240755654585063`;
     expect(sanitizeOutbound(t)).toBe(t);
   });
 });
@@ -107,5 +117,84 @@ describe('unknownFeniceLinks con link extra (video della live, offerta del mese)
 
   it('gli altri link ignoti restano segnalati', () => {
     expect(unknownFeniceLinks(`${live} e https://corso.feniceacademy.it/conferenza-zx`, [live])).toEqual(['https://corso.feniceacademy.it/conferenza-zx']);
+  });
+});
+
+describe('link video nuovi lp.feniceacademy.it/vsl-conferenza-* (titolare 28/11/2026)', () => {
+  const NUOVI = {
+    ax: 'https://lp.feniceacademy.it/vsl-conferenza-ax',
+    bx: 'https://lp.feniceacademy.it/vsl-conferenza-bx',
+    dx: 'https://lp.feniceacademy.it/vsl-conferenza-dx',
+    ex: 'https://lp.feniceacademy.it/vsl-conferenza-ex',
+  };
+
+  it('i quattro nuovi sono link noti e i quattro vecchi restano noti', () => {
+    for (const l of Object.values(NUOVI)) expect(KNOWN_LINKS as readonly string[]).toContain(l);
+    for (const l of Object.keys(VIDEO_EVERGREEN_VECCHI_A_NUOVI)) expect(KNOWN_LINKS as readonly string[]).toContain(l);
+  });
+
+  it('la mappa vecchio → nuovo ha lo stesso significato di prima', () => {
+    expect(VIDEO_EVERGREEN_VECCHI_A_NUOVI).toEqual({
+      'https://corso.feniceacademy.it/conferenza-axmsbn9r50': NUOVI.ax,
+      'https://corso.feniceacademy.it/conferenza-bx': NUOVI.bx,
+      'https://corso.feniceacademy.it/conferenza-dx': NUOVI.dx,
+      'https://corso.feniceacademy.it/conferenza-ex': NUOVI.ex,
+    });
+    expect(VIDEO_EVERGREEN).toEqual({
+      nonLavora: NUOVI.ax, lavora: NUOVI.bx, lavoraFamiglia: NUOVI.dx, nonLavoraFamiglia: NUOVI.ex,
+    });
+  });
+
+  it('ripara un link nuovo spezzato da uno spazio o da un a-capo', () => {
+    expect(sanitizeOutbound('guarda 👉 https://lp.feniceacademy.it/vsl-conferenza- ax')).toBe(`guarda 👉 ${NUOVI.ax}`);
+    expect(sanitizeOutbound('guarda https://lp.feniceacademy.it/vsl-\nconferenza-dx ok')).toBe(`guarda ${NUOVI.dx} ok`);
+  });
+
+  it('non tocca i link nuovi gia corretti', () => {
+    for (const l of Object.values(NUOVI)) expect(sanitizeOutbound(`ecco ${l}.`)).toBe(`ecco ${l}.`);
+  });
+
+  it('un link vecchio scritto dal modello esce come il nuovo (anche se spezzato)', () => {
+    expect(sanitizeOutbound('video 👉 https://corso.feniceacademy.it/conferenza-bx')).toBe(`video 👉 ${NUOVI.bx}`);
+    expect(sanitizeOutbound('video 👉 https://corso.feniceacademy.it/conferenza-ax msbn9r50.')).toBe(`video 👉 ${NUOVI.ax}.`);
+  });
+
+  it('black summer e JotForm non vengono riscritti', () => {
+    const bs = 'https://corso.feniceacademy.it/conferenza-black-summer';
+    expect(sanitizeOutbound(`ecco ${bs}`)).toBe(`ecco ${bs}`);
+    expect(sanitizeOutbound('https://form.jotform.com/240755654585063')).toBe('https://form.jotform.com/240755654585063');
+  });
+
+  it('un path piu lungo che inizia come un vecchio non viene riscritto', () => {
+    const t = 'https://corso.feniceacademy.it/conferenza-bx2';
+    expect(sanitizeOutbound(t)).toBe(t);
+  });
+
+  it('linkVideoAggiornato: vecchio → nuovo, tutto il resto invariato', () => {
+    expect(linkVideoAggiornato('https://corso.feniceacademy.it/conferenza-ex')).toBe(NUOVI.ex);
+    expect(linkVideoAggiornato(NUOVI.dx)).toBe(NUOVI.dx);
+    expect(linkVideoAggiornato('https://lp.feniceacademy.it/vsl-offerta-bf')).toBe('https://lp.feniceacademy.it/vsl-offerta-bf');
+    expect(linkVideoAggiornato(null)).toBeNull();
+  });
+
+  it('i link nuovi non sono segnalati come inventati', () => {
+    for (const l of Object.values(NUOVI)) expect(unknownFeniceLinks(`guarda ${l}, a dopo`)).toEqual([]);
+  });
+
+  it('un vsl-conferenza-* fuori lista su lp e segnalato come inventato', () => {
+    expect(unknownFeniceLinks('guarda https://lp.feniceacademy.it/vsl-conferenza-zx.')).toEqual(['https://lp.feniceacademy.it/vsl-conferenza-zx']);
+  });
+
+  it('i pattern ilike del "video gia inviato" prendono vecchi e nuovi, non la VSL offerta', () => {
+    const daIlike = (p: string) => new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&').replace(/%/g, '.*')}$`, 'i');
+    const prende = (body: string) => VIDEO_CONFERENZA_ILIKE.some((p) => daIlike(p).test(body));
+    expect(prende(`guarda ${NUOVI.ax} ok`)).toBe(true);
+    expect(prende('guarda https://corso.feniceacademy.it/conferenza-bx')).toBe(true);
+    expect(prende('guarda https://lp.feniceacademy.it/vsl-offerta-black-friday')).toBe(false);
+  });
+
+  it('la VSL dell offerta (lp.feniceacademy.it/vsl-offerta...) non e mai segnalata, anche senza extra', () => {
+    expect(unknownFeniceLinks('guarda https://lp.feniceacademy.it/vsl-offerta-black-friday')).toEqual([]);
+    expect(unknownFeniceLinks('guarda https://lp.feniceacademy.it/vsl-offerta')).toEqual([]);
   });
 });

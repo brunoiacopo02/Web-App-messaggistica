@@ -15,16 +15,16 @@ const V = (lavora: boolean, haFamiglia: boolean, offertaDelMese = false) => ({ l
 
 describe('videoLinkForVariant', () => {
   it('lavora senza famiglia → bx', () => {
-    expect(videoLinkForVariant(V(true, false))).toBe('https://corso.feniceacademy.it/conferenza-bx');
+    expect(videoLinkForVariant(V(true, false))).toBe('https://lp.feniceacademy.it/vsl-conferenza-bx');
   });
-  it('non lavora senza famiglia → axmsbn9r50', () => {
-    expect(videoLinkForVariant(V(false, false))).toBe('https://corso.feniceacademy.it/conferenza-axmsbn9r50');
+  it('non lavora senza famiglia → ax (titolare 28/11/2026)', () => {
+    expect(videoLinkForVariant(V(false, false))).toBe('https://lp.feniceacademy.it/vsl-conferenza-ax');
   });
   it('lavora con famiglia → dx', () => {
-    expect(videoLinkForVariant(V(true, true))).toBe('https://corso.feniceacademy.it/conferenza-dx');
+    expect(videoLinkForVariant(V(true, true))).toBe('https://lp.feniceacademy.it/vsl-conferenza-dx');
   });
   it('non lavora con famiglia → ex', () => {
-    expect(videoLinkForVariant(V(false, true))).toBe('https://corso.feniceacademy.it/conferenza-ex');
+    expect(videoLinkForVariant(V(false, true))).toBe('https://lp.feniceacademy.it/vsl-conferenza-ex');
   });
   it('offertaDelMese prende il link dalle impostazioni e prevale su lavora e famiglia', () => {
     const settings = { offertaDelMeseLink: 'https://corso.feniceacademy.it/webdev-offerta' };
@@ -39,7 +39,7 @@ describe('videoLinkForVariant', () => {
   });
   it('l\'impostazione non tocca le quattro varianti lavora/famiglia, che restano nella whitelist', () => {
     const settings = { offertaDelMeseLink: 'https://corso.feniceacademy.it/webdev-offerta' };
-    expect(videoLinkForVariant(V(true, false), settings)).toBe('https://corso.feniceacademy.it/conferenza-bx');
+    expect(videoLinkForVariant(V(true, false), settings)).toBe('https://lp.feniceacademy.it/vsl-conferenza-bx');
     for (const variant of [V(true, false), V(false, false), V(true, true), V(false, true)]) {
       expect(KNOWN_LINKS as readonly string[]).toContain(videoLinkForVariant(variant) as string);
     }

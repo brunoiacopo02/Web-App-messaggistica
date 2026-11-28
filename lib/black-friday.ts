@@ -298,7 +298,7 @@ export function blackFridayContextNote(i: {
   if (vsl) {
     righe.push(
       `VIDEO: il video da mandare dopo che ha fissato e' UNO SOLO, quello dell'offerta Black Friday: ${vsl}`,
-      "Usa questo link al posto dei quattro link conferenza-* del blocco sul video, in ogni punto in cui manderesti il video, e non chiedere se lavora o ha famiglia per sceglierlo. Non dire quanto dura. Invito e link sulla stessa riga: \"*Prima della videochiamata guarda questo video* 👉 <link>\", poi: \"Dentro c'e' l'offerta del Black Friday spiegata per bene, cosi' in call partiamo dal tuo caso. Quando riesci a vederlo, stasera o domani?\"",
+      "Usa questo link al posto dei quattro link vsl-conferenza-* del blocco sul video, in ogni punto in cui manderesti il video, e non chiedere se lavora o ha famiglia per sceglierlo. Non dire quanto dura. Invito e link sulla stessa riga: \"*Prima della videochiamata guarda questo video* 👉 <link>\", poi: \"Dentro c'e' l'offerta del Black Friday spiegata per bene, cosi' in call partiamo dal tuo caso. Quando riesci a vederlo, stasera o domani?\"",
       "ORDINE: prima fissate la call, POI il video, come nel flusso standard. Se te lo chiede prima, digli che glielo mandi appena fissate la call e porta il discorso su giorno e ora.",
     );
   }
