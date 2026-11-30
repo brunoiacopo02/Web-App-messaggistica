@@ -46,7 +46,7 @@ import { mittenteDiConversazione } from './mittente';
 import { brochureContextNote, ingressoProfessioni, professioniContextNote, professioniVince, richiestaSchedaFuoriFunnel, schedaDaInviare, schedaSubito } from './professioni-nota';
 import { isSlugProfessione, PROVENIENZA_PROFESSIONI } from './professioni';
 import { notaAumentoPrezziPer } from './aumento-prezzi';
-import { blackFridayContextNote, blackFridayVince, funnelBlackFridayAttivo, haAperturaSbagliata, isMarkerBlackFriday, leggiSettingsBlackFriday, PROVENIENZA_BLACK_FRIDAY, EVENTO_BF_SU_APPUNTAMENTO, type SettingsBlackFriday } from './black-friday';
+import { blackFridayContextNote, blackFridayVince, funnelBlackFridayAttivo, haAperturaSbagliata, isMarkerBlackFriday, leggiSettingsBlackFriday, notaBlackFridayScaduto, PROVENIENZA_BLACK_FRIDAY, EVENTO_BF_SU_APPUNTAMENTO, type SettingsBlackFriday } from './black-friday';
 import {
   EVENTO_OFFERTA_BF_EVERGREEN, leggiSettingsOffertaBfEvergreen, notaAppuntamentoConOfferta, offertaBfEvergreenAttiva,
   offertaBfEvergreenContextNote, offertaBfEvergreenVale, videoConferenzaInVsl, type SettingsOffertaBfEvergreen,
@@ -1294,6 +1294,7 @@ export async function drainMarioReplies(
             vslLink: vslBlackFriday,
             scadenza: settingsBlackFriday?.scadenza ?? null,
             posti: settingsBlackFriday?.posti ?? null,
+            scadenzaPerTutti: settingsBlackFriday?.scadenzaPerTutti ?? null,
             nowMs: Date.now(),
             ingresso: ingressoBlackFriday,
             aperturaSbagliata: haAperturaSbagliata(rows),
@@ -1452,7 +1453,10 @@ export async function drainMarioReplies(
       // Lead di database: lead vecchio, ricontattato da noi. Solo nel ramo generale qui
       // sotto (una chat database diventata postino, lancio o Black Friday segue quel flusso).
       const notaDatabase = chatDatabase
-        ? databaseContextNote({ variante: varianteDatabase, offertaBfNelPrompt: !!notaOffertaEvergreen })
+        ? databaseContextNote({
+          variante: varianteDatabase, offertaBfNelPrompt: !!notaOffertaEvergreen,
+          offertaBfScaduta: !vinceBlackFriday && !!notaBlackFridayScaduto({ nowMs: Date.now() }),
+        })
         : null;
       if (notaOffertaEvergreen && !offertaEvergreenGiaPresentata) {
         await alertUnaVolta(supabase, {
@@ -1464,6 +1468,14 @@ export async function drainMarioReplies(
         });
         offertaEvergreenGiaPresentata = true;
       }
+      // Offerta Black Friday finita (titolare 30/11/2026): chi non e' nel funnel BF in questo
+      // turno non ne sente parlare e, se chiede, sa che e' scaduta. Un lead BF la cui proroga
+      // e' finita sente la sua data; senza segno BF vale la fine per tutti (30/11).
+      const notaBfScaduto = vinceBlackFriday ? null : notaBlackFridayScaduto(
+        segnoBlackFriday && settingsBlackFriday?.scadenza
+          ? { nowMs: Date.now(), fineMs: settingsBlackFriday.scadenza.atMs, giorno: settingsBlackFriday.scadenza.etichetta }
+          : { nowMs: Date.now() },
+      );
       const result = await generateMarioReply(history, {
         personaName: nomeRisposta,
         giorniPieni,
@@ -1475,17 +1487,17 @@ export async function drainMarioReplies(
         // nota e' un'altra, la dichiarazione IA: un postino ha sempre ricevuto l'agenda,
         // quindi i due casi non si incontrano mai.
         ...conNotaNome(noteGdo
-          ? { contextNote: [gdoContextNote(noteGdo), notaSpostaTurno, notaWarmup].filter(Boolean).join('\n\n') }
+          ? { contextNote: [gdoContextNote(noteGdo), notaSpostaTurno, notaWarmup, notaBfScaduto].filter(Boolean).join('\n\n') }
           : notaLancioCompleta
-            ? { contextNote: [notaLancioCompleta, notaSpostaBot].filter(Boolean).join('\n\n') }
+            ? { contextNote: [notaLancioCompleta, notaSpostaBot, notaBfScaduto].filter(Boolean).join('\n\n') }
             : notaStudente
-            ? { contextNote: [notaStudente, notaBrochure, notaSpostaBot].filter(Boolean).join('\n\n') }
+            ? { contextNote: [notaStudente, notaBrochure, notaSpostaBot, notaBfScaduto].filter(Boolean).join('\n\n') }
             : notaBlackFriday
             ? { contextNote: [notaBlackFriday, notaBrochure, notaSpostaBot].filter(Boolean).join('\n\n') }
             : notaProfessioni
-            ? { contextNote: [notaProfessioni, notaAumentoPrezzi, notaOffertaEvergreen, notaSpostaBot].filter(Boolean).join('\n\n') }
-            : notaPrimo || notaAumentoPrezzi || notaDatabase || notaBrochure || notaOffertaEvergreen || notaSpostaBot
-              ? { contextNote: [notaPrimo, notaAumentoPrezzi, notaDatabase, notaBrochure, notaOffertaEvergreen, notaSpostaBot].filter(Boolean).join('\n\n') }
+            ? { contextNote: [notaProfessioni, notaAumentoPrezzi, notaOffertaEvergreen, notaSpostaBot, notaBfScaduto].filter(Boolean).join('\n\n') }
+            : notaPrimo || notaAumentoPrezzi || notaDatabase || notaBrochure || notaOffertaEvergreen || notaSpostaBot || notaBfScaduto
+              ? { contextNote: [notaPrimo, notaAumentoPrezzi, notaDatabase, notaBrochure, notaOffertaEvergreen, notaSpostaBot, notaBfScaduto].filter(Boolean).join('\n\n') }
               : {}, notaNome),
       });
 
@@ -1579,7 +1591,7 @@ export async function drainMarioReplies(
               botScheduledAt: botScheduledAt,
               gdoAppuntamentoAt: gdoAppuntamentoAt,
               fissatoIl: fissatoIlGdo,
-            }), notaSpostaTurno, notaWarmup, notaNome].filter(Boolean).join('\n\n'),
+            }), notaSpostaTurno, notaWarmup, notaBfScaduto, notaNome].filter(Boolean).join('\n\n'),
           });
           // Fail-safe: una rigenerazione vuota non vale meno di zero, vale come un
           // fallimento — si manda comunque la prima risposta, il lead non resta muto.
@@ -2208,7 +2220,9 @@ export async function drainMarioReplies(
             discardReason: result.discardReason,
             // Offerta BF evergreen (PO 10/11/2026): in testa alla nota dell'appuntamento, che
             // il CRM salva come nota dell'appuntamento per Conferme e venditore.
-            note: offertaEvergreen && !soloNota && result.outcome === 'APPUNTAMENTO'
+            // Anche ai lead del funnel BF (titolare 30/11/2026): con la proroga fino al 5/12 le
+            // Conferme devono leggere che a questo lead l'offerta e' stata proposta.
+            note: (offertaEvergreen || vinceBlackFriday) && !soloNota && result.outcome === 'APPUNTAMENTO'
               ? notaAppuntamentoConOfferta(result.note)
               : result.note,
             // `note` e `discardReason` sono la sintesi del modello. Le Conferme hanno

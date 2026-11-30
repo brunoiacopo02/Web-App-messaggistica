@@ -365,14 +365,21 @@ export function notaNonInteressaDatabase(variante: VarianteDatabase | null): str
  * dell'offerta arrivano dalla nota del Black Friday evergreen, che per queste chat si
  * accende da sola (vedi lib/fenice-autoreply.ts).
  */
-export function databaseContextNote(i: { variante: VarianteDatabase | null; offertaBfNelPrompt: boolean }): string {
+export function databaseContextNote(i: {
+  variante: VarianteDatabase | null;
+  offertaBfNelPrompt: boolean;
+  /** Dopo il 30/11/2026 (titolare): l'offerta nominata nel primo messaggio e' scaduta. */
+  offertaBfScaduta?: boolean;
+}): string {
   const righe = [
     "LEAD DI DATABASE RICONTATTATO: questa persona ci aveva chiesto informazioni tempo fa (mesi, a volte anni) e poi non ci siamo piu' sentiti. Adesso le abbiamo scritto NOI, col messaggio che vedi in cima alla cronologia. Non e' un lead appena iscritto: non dire che si e' appena registrata, non promettere accessi, email in arrivo, corsi gratuiti o materiali.",
     "SE NON SI RICORDA DI NOI o chiede perche' le scriviamo: dille con semplicita' che tempo fa aveva lasciato i suoi contatti per avere informazioni sulle professioni digitali, e che se oggi non le interessa basta dirlo. Non inventare quando, dove o per quale corso: non lo sai.",
     "LA SUA PRIMA RISPOSTA puo' essere solo il testo di un pulsante (per esempio \"Lavoro\", \"Cerco lavoro\", \"Entrata extra\", \"Sì, spiegami\", \"Domani\"): e' la risposta alla domanda del nostro primo messaggio. Parti da li' e prosegui col flusso del manuale, senza rifare la stessa domanda.",
     "SE DICE CHE NON LE INTERESSA: salutala in una riga e chiudi, senza insistere e senza rilanciare.",
   ];
-  if (i.variante === 'bf') {
+  if (i.variante === 'bf' && i.offertaBfScaduta && !i.offertaBfNelPrompt) {
+    righe.push("OFFERTA NOMINATA NEL PRIMO MESSAGGIO, ORA SCADUTA: il nostro primo messaggio parlava di un'offerta Black Friday fino al 30 novembre. Quell'offerta e' scaduta il 30 novembre e non c'e' piu': non riproporla. Se te la chiede, dille con semplicita' che e' scaduta il 30 novembre, e prosegui col flusso del manuale.");
+  } else if (i.variante === 'bf') {
     righe.push(i.offertaBfNelPrompt
       ? "OFFERTA GIA' NOMINATA: il nostro primo messaggio le ha gia' detto che fino al 30 novembre i percorsi sono in offerta Black Friday e le ha promesso di spiegarle come funziona. Dopo la sua risposta dille in poche righe cosa comprende l'offerta (i fatti sono nel blocco OFFERTA BLACK FRIDAY qui sotto), poi prosegui con la qualifica del manuale. Se chiede dell'offerta rispondi subito, senza aspettare il pitch."
       : "OFFERTA NOMINATA NEL PRIMO MESSAGGIO: il nostro primo messaggio parlava di un'offerta Black Friday fino al 30 novembre. Qui non hai i dettagli dell'offerta: non inventarli. Se te li chiede, dille che glieli spiega il consulente in videocall, e prosegui col flusso del manuale.");
