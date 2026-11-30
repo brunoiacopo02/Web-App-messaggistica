@@ -15,6 +15,7 @@ import {
   resolveOutcomeAction,
 } from './bot-outcome-rules';
 import { bookingBlackout } from './booking-blackout';
+import { aggiornaGiorniChiusi } from './giorni-chiusi';
 import { contestoGiudiceDaDb, giudicaDisdetta, giudiceDisdetteAcceso, type GiudizioDisdetta } from './giudice-disdetta';
 import {
   agendaVecchia,
@@ -946,6 +947,7 @@ export async function registraEsitoSenzaLeadId(
   args: SendOutcomeArgs,
   stato: { botOutcome: BotOutcome | null; botScheduledAt: string | null },
 ): Promise<{ decisione: DecisioneLocale; chiudi: boolean }> {
+  await aggiornaGiorniChiusi(supabase);
   const registra = async (decisione: DecisioneLocale, dettaglio: Record<string, unknown> = {}) => {
     await supabase.from('event_log').insert({
       type: 'bot_outcome_senza_leadid',
@@ -1068,6 +1070,8 @@ export async function sendOutcome(
   const interim = opts.interim === true && args.outcome === 'RICHIAMO';
   const secret = process.env.BOT_WEBHOOK_SECRET;
   if (!secret) return { sent: false, error: 'not_configured' };
+  // Festivi (giorni-chiusi.ts): anche chi arriva qui fuori dal drain (recupero manuale).
+  await aggiornaGiorniChiusi(supabase);
 
   const { data: conv } = await supabase
     .from('conversations')

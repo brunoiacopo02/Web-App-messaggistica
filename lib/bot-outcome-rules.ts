@@ -1,7 +1,10 @@
 import type { BotOutcome } from './bot-contract';
-import { formatRomeDateTime, romeDayKey, romeHour, sameInstant } from './rome-time';
+import { formatRomeDateTime, romeDayKey, romeHour, romeMinute, sameInstant } from './rome-time';
 import { isBookableDate, type BlackoutRange } from './booking-blackout';
 import { computeBookingDays } from './booking-slots';
+import {
+  giorniChiusiCorrenti, isGiornoChiuso, isSoloMattina, ULTIMA_ORA_MATTINA, type GiorniChiusi,
+} from './giorni-chiusi';
 
 export type OutcomeArgs = {
   outcome: BotOutcome;
@@ -306,6 +309,7 @@ export type MotivoAppuntamentoNonFissabile =
   | 'domenica'
   | 'giorno_chiuso'
   | 'fuori_fascia'
+  | 'solo_mattina'
   | 'fuori_finestra';
 export type AppuntamentoCheck = { ok: true } | { ok: false; motivo: MotivoAppuntamentoNonFissabile };
 
@@ -331,6 +335,7 @@ export function checkDataAppuntamento(
   nowMs: number,
   ranges: BlackoutRange[],
   bookingDays?: readonly string[] | null,
+  gc: GiorniChiusi = giorniChiusiCorrenti(),
 ): AppuntamentoCheck {
   if (!date || !date.trim()) return { ok: false, motivo: 'assente' };
   const t = Date.parse(date);
@@ -343,9 +348,16 @@ export function checkDataAppuntamento(
   // che il giorno della settimana slitti col fuso.
   if (new Date(`${giorno}T12:00:00Z`).getUTCDay() === 0) return { ok: false, motivo: 'domenica' };
   if (!isBookableDate(giorno, ranges)) return { ok: false, motivo: 'giorno_chiuso' };
+  // Festivi (titolare 30/11/2026, `app_settings.giorni_chiusi`): chiusi come la chiusura
+  // lunga, anche se il giorno sta nei due che il modello aveva davanti.
+  if (isGiornoChiuso(giorno, gc)) return { ok: false, motivo: 'giorno_chiuso' };
 
   const ora = romeHour(quando);
   if (ora < APPUNTAMENTO_ORA_MIN || ora > APPUNTAMENTO_ORA_MAX) return { ok: false, motivo: 'fuori_fascia' };
+  // 24 e 31/12: solo la mattina, l'ultima call parte alle 13:00 (fascia «la mattina»).
+  if (isSoloMattina(giorno, gc) && ora * 60 + romeMinute(quando) > ULTIMA_ORA_MATTINA * 60) {
+    return { ok: false, motivo: 'solo_mattina' };
+  }
 
   // La finestra è "domani + dopodomani": un appuntamento fuori di lì l'agenda vera non
   // lo regge. La regola stava solo nel prompt e il modello la violava: 32 call su 251
@@ -361,7 +373,7 @@ export function checkDataAppuntamento(
   const finestra =
     bookingDays && bookingDays.length > 0
       ? bookingDays
-      : (({ day1, day2 }) => [day1.date, day2.date])(computeBookingDays(new Date(nowMs), ranges));
+      : (({ day1, day2 }) => [day1.date, day2.date])(computeBookingDays(new Date(nowMs), ranges, undefined, gc));
   if (!finestra.includes(giorno)) return { ok: false, motivo: 'fuori_finestra' };
 
   return { ok: true };
@@ -413,6 +425,7 @@ const DETTAGLIO_APPUNTAMENTO: Record<MotivoAppuntamentoNonFissabile, string> = {
   domenica: 'cadeva di domenica, quando non fissiamo',
   giorno_chiuso: 'cadeva in un giorno di chiusura',
   fuori_fascia: `era fuori dalla fascia ${APPUNTAMENTO_ORA_MIN}:00-${APPUNTAMENTO_ORA_MAX}:00`,
+  solo_mattina: `cadeva di pomeriggio in un giorno in cui fissiamo solo la mattina (entro le ${ULTIMA_ORA_MATTINA}:00)`,
   fuori_finestra: 'era fuori dai due giorni che possiamo proporre',
 };
 
