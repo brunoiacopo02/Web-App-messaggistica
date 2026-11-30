@@ -164,6 +164,9 @@ async function main() {
   const quota = {
     attivo: settings.attivo,
     perNumero: settings.poolPerNumero,
+    // `pool_quote` (titolare 30/11/2026, es. {"DB_2026_09":3,"DB_3NR_2026_10":2}): la
+    // prenotazione del CRM prende da qui la quota del suo bucket. null = solo `perNumero`.
+    quote: settings.poolQuote,
     numeri: numeri.map((n) => ({ numero: n, highOggi: eHighEFuoriPausa(qualita, n, oggi, ieri) })),
     origineNumeri: settings.poolNumeri ? 'pool_numeri' : settings.numeri ? 'numeri' : 'tutti i numeri con tetto > 0',
   };
