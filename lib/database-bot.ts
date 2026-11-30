@@ -48,7 +48,33 @@ export const ENV_SID_DATABASE: Record<VarianteDatabase, string> = {
   c: 'DATABASE_OPENING_SID_C',
   d: 'DATABASE_OPENING_SID_D',
 };
-export const ENV_KEYS_DATABASE: readonly string[] = VARIANTI_DATABASE.map((v) => ENV_SID_DATABASE[v]);
+/**
+ * Apertura DEDICATA ai pool 3NR (titolare 30/11/2026): persone scartate dalle Conferme per
+ * 3 NR, che un appuntamento con noi l'avevano. NON e' una variante della rotazione: non sta
+ * in VARIANTI_DATABASE, non si accende con `varianti` e i lead dei pool 3NR usano solo lei.
+ */
+export const VARIANTE_3NR = '3nr' as const;
+export type VarianteApertura = VarianteDatabase | typeof VARIANTE_3NR;
+/**
+ * Creato e inviato a Meta (MARKETING) il 30/11/2026 con scripts/crea-template-apertura-database-3nr.ts:
+ * principale HX7152b8ffd5bfe4d28f0009d561dc36eb (va in questa env), slot 2
+ * HXc2cc17ccb5176158c484c7e324bacfc1, slot 3 HX48c7cba9bf4ba69603ce9ca46247ef5c.
+ */
+export const ENV_SID_DATABASE_3NR = 'DATABASE_OPENING_SID_3NR';
+export const NOME_TEMPLATE_DATABASE_3NR = 'fenice_apertura_database_3nr_v1';
+/** Prefisso dei bucket CRM dei pool 3NR (`DB_3NR_2026_10`, ...). */
+export const PREFISSO_POOL_3NR = 'DB_3NR_';
+
+export function ePool3nr(bucket: string | null | undefined): boolean {
+  return typeof bucket === 'string' && bucket.toUpperCase().startsWith(PREFISSO_POOL_3NR);
+}
+
+/** Il SID (account principale) dell'apertura 3NR; null = env assente. */
+export function sidDatabase3nrDaEnv(env: Env = process.env): string | null {
+  return (env[ENV_SID_DATABASE_3NR] ?? '').trim() || null;
+}
+
+export const ENV_KEYS_DATABASE: readonly string[] = [...VARIANTI_DATABASE.map((v) => ENV_SID_DATABASE[v]), ENV_SID_DATABASE_3NR];
 
 export const NOME_TEMPLATE_DATABASE: Record<VarianteDatabase, string> = {
   bf: 'fenice_apertura_database_bf_v1',
@@ -72,12 +98,14 @@ export function sidDatabaseDaEnv(env: Env = process.env): Partial<Record<Variant
 
 /** Tutti i SID database configurati: entrano nello sblocco MARKETING e nel set "Marta". */
 export function tuttiISidDatabase(env: Env = process.env): string[] {
-  return Object.values(sidDatabaseDaEnv(env));
+  const tre = sidDatabase3nrDaEnv(env);
+  return [...Object.values(sidDatabaseDaEnv(env)), ...(tre ? [tre] : [])];
 }
 
 /** Da quale variante viene questo template (null = non e' un'apertura database). */
-export function varianteDaTemplateSid(sid: string | null | undefined, env: Env = process.env): VarianteDatabase | null {
+export function varianteDaTemplateSid(sid: string | null | undefined, env: Env = process.env): VarianteApertura | null {
   if (!sid) return null;
+  if (sid === sidDatabase3nrDaEnv(env)) return VARIANTE_3NR;
   const mappa = sidDatabaseDaEnv(env);
   return VARIANTI_DATABASE.find((v) => mappa[v] === sid) ?? null;
 }
@@ -86,7 +114,7 @@ export function varianteDaTemplateSid(sid: string | null | undefined, env: Env =
 export function varianteDellaChat(
   rows: readonly { direction: string; template_sid?: string | null }[],
   env: Env = process.env,
-): VarianteDatabase | null {
+): VarianteApertura | null {
   for (const m of rows) {
     if (m.direction !== 'out') continue;
     const v = varianteDaTemplateSid(m.template_sid, env);
@@ -155,12 +183,26 @@ export type SettingsDatabase = {
   poolNumeri: string[] | null;
   /** `pool_varianti`: le varianti del pool. Assente = `varianti_riapertura`, poi quelle in rotazione. */
   poolVarianti: VarianteDatabase[] | null;
+  /**
+   * `pool_quote` (titolare 30/11/2026): la quota per numero divisa per bucket, per esempio
+   * `{"DB_2026_09":3,"DB_3NR_2026_10":2}`. Presente = sostituisce `pool_per_numero`: il
+   * totale del pool sul numero e' la somma. Assente = tutto come prima (`pool_per_numero`
+   * per ogni bucket non 3NR; i pool 3NR restano a 0). Vedi `quotaPoolSulNumero`.
+   */
+  poolQuote: Record<string, number> | null;
+  /**
+   * `pool_3nr_attivo: true`: i pool 3NR possono aprire. Si accende SOLO quando l'apertura
+   * 3NR e' approvata su tutti gli account; in piu' ogni numero controlla da se' il suo
+   * account, e dove non e' approvata la quota 3NR torna al bucket di settembre.
+   */
+  pool3nrAttivo: boolean;
 };
 
 export const SETTINGS_DATABASE_SPENTO: SettingsDatabase = {
   attivo: false, tettoGiorno: TETTO_GIORNO_DEFAULT, tettoNumero: TETTO_NUMERO_DEFAULT, varianti: [...VARIANTI_DATABASE],
   fuoriTetto: false, numeri: null, riprendiChatDopoGiorni: null, riapertureMaxGiorno: null, variantiRiapertura: null,
   soloChiHaRisposto: false, riapriTutti: false, poolPerNumero: 0, poolNumeri: null, poolVarianti: null,
+  poolQuote: null, pool3nrAttivo: false,
 };
 
 /** Solo le cifre del numero: `whatsapp:+39 352...` e `39352...` sono lo stesso numero. */
@@ -207,7 +249,46 @@ export function parseSettingsDatabase(raw: unknown): SettingsDatabase {
     poolPerNumero: tetto(o.pool_per_numero, 0),
     poolNumeri: listaNumeri(o.pool_numeri),
     poolVarianti: listaVarianti(o.pool_varianti),
+    poolQuote: quotePool(o.pool_quote),
+    pool3nrAttivo: o.pool_3nr_attivo === true,
   };
+}
+
+/** `pool_quote`: oggetto bucket -> intero 0-1000. Non un oggetto = null; valori sporchi = 0. */
+function quotePool(raw: unknown): Record<string, number> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const b = k.trim().toUpperCase();
+    if (b) out[b] = tetto(v, 0);
+  }
+  return out;
+}
+
+/**
+ * La quota di oggi di un bucket su un numero, e il totale del pool sul numero.
+ * - senza `pool_quote`: come prima, `pool_per_numero` per ogni bucket; un pool 3NR 0;
+ * - con `pool_quote`: il totale e' la somma; un pool 3NR ha la sua quota solo se l'apertura
+ *   3NR puo' partire da quel numero (`disponibile3nr`: interruttore acceso, SID in env,
+ *   template approvato sull'account del numero), altrimenti 0 e la sua parte torna agli
+ *   altri bucket: con 3+2, finche' il 3NR non e' pronto il numero fa 5 di settembre.
+ * Il totale tiene il numero dentro la somma anche se il 3NR si accende a meta' giornata.
+ */
+export function quotaPoolSulNumero(
+  s: SettingsDatabase, bucket: string, disponibile3nr: boolean,
+): { quota: number; totale: number } {
+  const b = bucket.trim().toUpperCase();
+  if (!s.poolQuote) return { quota: ePool3nr(b) ? 0 : s.poolPerNumero, totale: s.poolPerNumero };
+  const voci = Object.entries(s.poolQuote);
+  const totale = voci.reduce((t, [, n]) => t + n, 0);
+  if (ePool3nr(b)) return { quota: disponibile3nr ? (s.poolQuote[b] ?? 0) : 0, totale };
+  const parte3nr = voci.filter(([k]) => ePool3nr(k)).reduce((t, [, n]) => t + n, 0);
+  return { quota: (s.poolQuote[b] ?? 0) + (disponibile3nr ? 0 : parte3nr), totale };
+}
+
+/** Il pool e' acceso? (`pool_quote` con almeno una quota, o `pool_per_numero` > 0). */
+export function poolAcceso(s: SettingsDatabase): boolean {
+  return s.poolQuote ? Object.values(s.poolQuote).some((n) => n > 0) : s.poolPerNumero > 0;
 }
 
 /** Numeri scritti nelle impostazioni (cifre). Assente = null; presente ma vuota o sporca = []. */
@@ -332,9 +413,18 @@ const TESTI: Record<VarianteDatabase, (nome: string) => string> = {
   d: (n) => `${INTRO(n)}. Ti fisso una chiamata gratuita con un nostro consulente per vedere il percorso adatto a te: ti va meglio domani o dopodomani?`,
 };
 
+/**
+ * Il testo ESATTO dell'apertura 3NR (titolare 30/11/2026), {{1}} = nome. Pulsanti:
+ * PULSANTI_3NR. Nessuna colpa (l'appuntamento "non si e' svolto"), chiusura presunta
+ * (due modi di fissare, nessun "se ti va"), niente prezzi, offerte o promesse.
+ */
+export const testoApertura3nr = (nome: string) =>
+  `Ciao ${nome}, sono Marta di Fenice Academy. Qualche tempo fa avevamo fissato insieme un appuntamento con un nostro consulente, che poi non si è svolto. Lo riprendiamo da dove eravamo o ne fissiamo uno nuovo?`;
+export const PULSANTI_3NR = ['Riprendiamolo', 'Fissiamone uno nuovo', 'Non mi interessa'] as const;
+
 /** Il corpo dell'apertura come lo legge il lead (va in cronologia: Mario lo rilegge). */
-export function testoAperturaDatabase(variante: VarianteDatabase, nome: string): string {
-  return TESTI[variante](nome);
+export function testoAperturaDatabase(variante: VarianteApertura, nome: string): string {
+  return variante === VARIANTE_3NR ? testoApertura3nr(nome) : TESTI[variante](nome);
 }
 
 /** Il titolo del pulsante a risposta rapida presente su tutte e cinque le varianti. */
@@ -354,7 +444,7 @@ export function eNonMiInteressa(body: string | null | undefined): boolean {
 export const TESTO_CONGEDO_DATABASE = 'Va bene, grazie per la risposta: non ti scrivo più. Buona giornata!';
 
 /** La nota del DA_SCARTARE al CRM. */
-export function notaNonInteressaDatabase(variante: VarianteDatabase | null): string {
+export function notaNonInteressaDatabase(variante: VarianteApertura | null): string {
   return `Lead di database ricontattato dal bot: ha premuto "Non mi interessa" sul messaggio di apertura${variante ? ` (variante ${variante})` : ''}.`;
 }
 
@@ -365,12 +455,21 @@ export function notaNonInteressaDatabase(variante: VarianteDatabase | null): str
  * dell'offerta arrivano dalla nota del Black Friday evergreen, che per queste chat si
  * accende da sola (vedi lib/fenice-autoreply.ts).
  */
+const NOTA_3NR = [
+  "LEAD CON UN APPUNTAMENTO MANCATO: questa persona aveva gia' fissato con noi una videochiamata con un consulente, che poi non si e' svolta (non ha risposto alle chiamate di conferma). Adesso le abbiamo scritto NOI, col messaggio che vedi in cima alla cronologia, chiedendole se riprendere quell'appuntamento o fissarne uno nuovo. Non e' un lead appena iscritto: non dire che si e' appena registrata, non promettere accessi, email in arrivo, corsi gratuiti o materiali.",
+  "NESSUNA COLPA: non rinfacciarle l'appuntamento saltato e non chiederle perche'. Se si scusa o spiega, rispondi in una riga con leggerezza e vai avanti. Non inventare date, orari o nomi del consulente di quell'appuntamento: non li sai.",
+  "LA SUA PRIMA RISPOSTA puo' essere solo il testo di un pulsante (\"Riprendiamolo\", \"Fissiamone uno nuovo\"): vale come un si'. Le due risposte portano allo stesso punto, un appuntamento NUOVO: segui il flusso del manuale per fissarlo, con le domande di qualifica ridotte all'essenziale perche' ci conosce gia'.",
+  "SE NON SI RICORDA DI NOI: dille con semplicita' che tempo fa aveva chiesto informazioni sulle professioni digitali e aveva fissato una chiamata con un nostro consulente, e che se oggi non le interessa basta dirlo.",
+  "SE DICE CHE NON LE INTERESSA: salutala in una riga e chiudi, senza insistere e senza rilanciare.",
+];
+
 export function databaseContextNote(i: {
-  variante: VarianteDatabase | null;
+  variante: VarianteApertura | null;
   offertaBfNelPrompt: boolean;
   /** Dopo il 30/11/2026 (titolare): l'offerta nominata nel primo messaggio e' scaduta. */
   offertaBfScaduta?: boolean;
 }): string {
+  if (i.variante === VARIANTE_3NR) return NOTA_3NR.join('\n');
   const righe = [
     "LEAD DI DATABASE RICONTATTATO: questa persona ci aveva chiesto informazioni tempo fa (mesi, a volte anni) e poi non ci siamo piu' sentiti. Adesso le abbiamo scritto NOI, col messaggio che vedi in cima alla cronologia. Non e' un lead appena iscritto: non dire che si e' appena registrata, non promettere accessi, email in arrivo, corsi gratuiti o materiali.",
     "SE NON SI RICORDA DI NOI o chiede perche' le scriviamo: dille con semplicita' che tempo fa aveva lasciato i suoi contatti per avere informazioni sulle professioni digitali, e che se oggi non le interessa basta dirlo. Non inventare quando, dove o per quale corso: non lo sai.",

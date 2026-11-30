@@ -41,6 +41,7 @@ import {
   type StatoChatEsistente,
   numeriDelGiro, parseSettingsDatabase, scegliVariante, sidDatabaseDaEnv, testoAperturaDatabase, variantiInRotazione,
   type SettingsDatabase, type VarianteDatabase,
+  ePool3nr, poolAcceso, quotaPoolSulNumero, sidDatabase3nrDaEnv, VARIANTE_3NR, type VarianteApertura,
 } from './database-bot';
 
 type Supa = ReturnType<typeof getSupabaseAdmin>;
@@ -58,12 +59,14 @@ export type DettaglioNonAperto =
   | 'tetto_giorno' | 'conteggio_fallito' | 'tetti_illeggibili' | 'nessun_numero' | 'segno_non_scritto'
   | 'tetto_riaperture' | 'numero_chat_non_disponibile' | 'qualita_illeggibile'
   /** Lead di un pool con `pool_per_numero` 0 o assente. */
-  | 'pool_spento';
+  | 'pool_spento'
+  /** Lead di un pool 3NR con `pool_3nr_attivo` spento o senza `DATABASE_OPENING_SID_3NR`. */
+  | 'pool_3nr_spento';
 
 export type EsitoEnrollDatabase =
   | { tipo: 'rifiuto'; motivo: MotivoRifiutoDatabase; dettaglio: string; conversationId?: number }
   | { tipo: 'duplicato'; conversationId: number }
-  | { tipo: 'aperto'; ok: boolean; conversationId: number; variante: VarianteDatabase; numero: string; sid?: string; error?: string; riaperta?: boolean };
+  | { tipo: 'aperto'; ok: boolean; conversationId: number; variante: VarianteApertura; numero: string; sid?: string; error?: string; riaperta?: boolean };
 
 export type ChatDelNumero =
   | { esiste: false }
@@ -88,8 +91,8 @@ export type DepsDatabase = {
    * Le aperture di un pool (`payload.pool`) non contano: hanno la loro quota. null = fallito.
    */
   contaDatabaseOggi: (numero?: string) => Promise<number | null>;
-  /** Aperture dei POOL di oggi sul numero (qualunque pool). null = conteggio fallito. */
-  contaPoolOggi: (numero: string) => Promise<number | null>;
+  /** Aperture dei POOL di oggi sul numero (qualunque pool, o solo `bucket`). null = conteggio fallito. */
+  contaPoolOggi: (numero: string, bucket?: string) => Promise<number | null>;
   /** I numeri del giro, in ordine: secondari e poi il primario. */
   numeri: () => string[];
   /** null = illeggibili. */
@@ -142,14 +145,19 @@ export async function enrollDatabaseLead(
 
   const settings = await deps.leggiSettings();
   if (!settings.attivo) return nonAperto('spento');
-  if (pool && settings.poolPerNumero <= 0) return nonAperto('pool_spento');
+  if (pool && !poolAcceso(settings)) return nonAperto('pool_spento');
+  // Pool 3NR (titolare 30/11/2026): solo l'apertura dedicata, solo con l'interruttore
+  // acceso e il SID in env. Spento = "non adesso" (il CRM ferma il giro di quell'infornata).
+  const tre = ePool3nr(pool);
+  const sid3nr = tre ? sidDatabase3nrDaEnv() : null;
+  if (tre && (!settings.pool3nrAttivo || !sid3nr)) return nonAperto('pool_3nr_spento');
 
   const nowMs = deps.nowMs();
   if (!inOpeningWindow(nowMs)) return nonAperto('fuori_fascia');
 
   const sidPerVariante = sidDatabaseDaEnv();
   const inRotazione = variantiInRotazione({ settings, nowMs });
-  if (inRotazione.length === 0) return nonAperto('nessuna_variante');
+  if (!tre && inRotazione.length === 0) return nonAperto('nessuna_variante');
 
   // Chat gia' esistente col bot. Il ritento dello stesso intake e' un duplicato. Senza
   // `giorni_fermo` resta la regola di prima (un solo messaggio a persona,
@@ -167,7 +175,9 @@ export async function enrollDatabaseLead(
   const tutti = settings.riapriTutti && !pool;
   // Pool (PO 30/11/2026): sono persone che avevano GIA' risposto al bot. Senza una chat
   // trovata non si apre a freddo una chat nuova: e' lo schema che abbassa la qualita'.
-  if (pool && !chat.esiste) {
+  // Pool 3NR (titolare 30/11/2026, "facciamolo lo stesso"): senza chat si apre una chat
+  // nuova sul numero meno carico, come i database del marketing.
+  if (pool && !tre && !chat.esiste) {
     await deps.log('database_intake_rifiutato', 'info', { ...base, motivo: 'database_chat_esistente', dettaglio: 'pool_senza_chat' },
       `[database] lead ${args.crmLeadId} del pool ${pool}: nessuna chat col bot, nessuna apertura a freddo`);
     return { tipo: 'rifiuto', motivo: 'database_chat_esistente', dettaglio: 'pool_senza_chat' };
@@ -191,8 +201,11 @@ export async function enrollDatabaseLead(
     const stato = await deps.statoChat(chat.conversationId);
     if (stato === null) return nonAperto('lettura_chat_fallita');
     // Pool: sempre e solo chi ci aveva scritto (la prenotazione del CRM l'ha gia' scelto cosi').
-    const soloChiHaRisposto = settings.soloChiHaRisposto || !!pool;
-    const perche = motivoChatNonRiapribile(stato, { nowMs, giorni: settings.riprendiChatDopoGiorni, soloChiHaRisposto, tutti });
+    // Pool 3NR: nessun `solo_chi_ha_risposto`, e la chat del GDO (agenda/postino, 477 su 745:
+    // l'appuntamento l'aveva fissato un GDO), la pausa, il lancio e lo scarto del bot non
+    // fermano la riapertura: quell'appuntamento non c'e' piu'. Il numero resta quello della chat.
+    const soloChiHaRisposto = tre ? false : settings.soloChiHaRisposto || !!pool;
+    const perche = motivoChatNonRiapribile(stato, { nowMs, giorni: settings.riprendiChatDopoGiorni, soloChiHaRisposto, tutti: tutti || tre });
     if (perche === 'chat_attiva') {
       await deps.log('database_intake_rifiutato', 'info',
         { ...base, motivo: 'database_chat_attiva', conversationId: chat.conversationId, ultimoMessaggioMs: stato.ultimoMessaggioMs },
@@ -220,7 +233,7 @@ export async function enrollDatabaseLead(
   // Pool: `pool_varianti`, poi `varianti_riapertura`, poi la rotazione (sempre dentro la rotazione).
   const scelteVarianti = pool ? (settings.poolVarianti ?? settings.variantiRiapertura) : (riapri ? settings.variantiRiapertura : null);
   const variantiAmmesse = scelteVarianti ? inRotazione.filter((v) => scelteVarianti.includes(v)) : inRotazione;
-  if (variantiAmmesse.length === 0) return nonAperto('nessuna_variante');
+  if (!tre && variantiAmmesse.length === 0) return nonAperto('nessuna_variante');
 
   // Il tetto del giorno e' del marketing: il pool non lo consuma e non lo guarda.
   if (!pool) {
@@ -274,7 +287,22 @@ export async function enrollDatabaseLead(
     // Pool: la sua quota per numero; marketing: `tetto_numero`. Ognuno conta solo le sue aperture.
     const db = pool ? await deps.contaPoolOggi(numero) : await deps.contaDatabaseOggi(numero);
     if (db === null) { scartati.push({ numero, motivo: 'conteggio_fallito' }); continue; }
-    if (pool && db >= settings.poolPerNumero) { scartati.push({ numero, motivo: 'tetto_pool_numero' }); continue; }
+    if (pool) {
+      // `pool_quote` (titolare 30/11/2026): la quota del bucket; la parte 3NR vale solo dove
+      // l'apertura 3NR e' approvata sull'account del numero, altrimenti torna a settembre.
+      const sidTre = sidDatabase3nrDaEnv();
+      const serve3nr = !!settings.poolQuote && settings.pool3nrAttivo && !!sidTre
+        && Object.entries(settings.poolQuote).some(([k, n]) => ePool3nr(k) && n > 0);
+      const disponibile3nr = serve3nr && await deps.approvato(sidTre as string, numero).catch(() => false);
+      if (tre && !disponibile3nr) { scartati.push({ numero, motivo: 'apertura_3nr_non_approvata' }); continue; }
+      const { quota, totale } = quotaPoolSulNumero(settings, pool, disponibile3nr);
+      if (db >= totale) { scartati.push({ numero, motivo: 'tetto_pool_numero' }); continue; }
+      if (settings.poolQuote) {
+        const delBucket = quota > 0 ? await deps.contaPoolOggi(numero, pool) : 0;
+        if (delBucket === null) { scartati.push({ numero, motivo: 'conteggio_fallito' }); continue; }
+        if (delBucket >= quota) { scartati.push({ numero, motivo: 'tetto_pool_bucket' }); continue; }
+      }
+    }
     if (!pool && db >= settings.tettoNumero) { scartati.push({ numero, motivo: 'tetto_database_numero' }); continue; }
     candidati.push({ numero, databaseOggi: db, apertureOggi: aperture, ordine });
   }
@@ -283,7 +311,9 @@ export async function enrollDatabaseLead(
 
   // Il primo numero da cui almeno una variante in rotazione e' approvata e spedibile.
   let scelto: { numero: string; spedibili: VarianteDatabase[] } | null = null;
-  for (const c of candidati) {
+  // Pool 3NR: l'approvazione l'ha gia' guardata il giro dei numeri: vince il meno carico.
+  if (tre && candidati.length > 0) scelto = { numero: candidati[0].numero, spedibili: [] };
+  for (const c of tre ? [] : candidati) {
     const esiti = await Promise.all(variantiAmmesse.map(async (v) =>
       (await deps.approvato(sidPerVariante[v] as string, c.numero).catch(() => false)) ? v : null));
     const spedibili = esiti.filter((v): v is VarianteDatabase => v !== null);
@@ -310,8 +340,8 @@ export async function enrollDatabaseLead(
     return { tipo: 'rifiuto', motivo: 'database_chat_esistente', dettaglio: 'chat_nata_nel_frattempo', conversationId };
   }
 
-  const variante = scegliVariante(conversationId, scelto.spedibili) as VarianteDatabase;
-  const sid = sidPerVariante[variante] as string;
+  const variante: VarianteApertura = tre ? VARIANTE_3NR : scegliVariante(conversationId, scelto.spedibili) as VarianteDatabase;
+  const sid = tre ? sid3nr as string : sidPerVariante[variante as VarianteDatabase] as string;
   const nome = templateName(args.firstName);
   // Prima dell'invio: cosi' l'apertura cade DENTRO la cronologia che Marta rilegge.
   const arruolatoAt = new Date(deps.nowMs()).toISOString();
@@ -337,7 +367,7 @@ export async function enrollDatabaseLead(
     // `riapri_tutti`: via cio' che terrebbe Marta zitta sulla risposta del lead (fermo
     // manuale, chat "postino" di un GDO, fase del lancio rimasta a meta': il lancio e'
     // finito), e la chat segue il numero da cui parte l'apertura: e' li' che rispondera'.
-    ...(riapri && tutti ? {
+    ...(riapri && (tutti || tre) ? {
       ai_paused_at: null, gdo_agenda_at: null,
       ...(riapri.stato.lancioInCorso ? { lancio_fase: 'chiuso' } : {}),
       ...(cambiaNumero ? { wa_number: scelto.numero } : {}),
@@ -492,11 +522,12 @@ export function depsDatabase(supabase: Supa): DepsDatabase {
         return null;
       }
     },
-    contaPoolOggi: async (numero) => {
+    contaPoolOggi: async (numero, bucket) => {
       try {
-        const { count, error } = await supabase.from('event_log').select('id', { count: 'exact', head: true })
-          .eq('type', EVENTO_DATABASE_APERTURA).not('payload->>pool', 'is', null).eq('payload->>numero', numero)
-          .gte('created_at', inizioGiornataRoma(new Date()));
+        let q = supabase.from('event_log').select('id', { count: 'exact', head: true })
+          .eq('type', EVENTO_DATABASE_APERTURA).not('payload->>pool', 'is', null).eq('payload->>numero', numero);
+        if (bucket) q = q.eq('payload->>pool', bucket);
+        const { count, error } = await q.gte('created_at', inizioGiornataRoma(new Date()));
         return error || count === null || count === undefined ? null : count;
       } catch {
         return null;

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { enrollDatabaseLead, chiaveTelefono, depsDatabase, type DepsDatabase, type ChatDelNumero } from './database-enroll';
-import { parseSettingsDatabase, scegliVariante, motivoChatNonRiapribile, FUNNEL_CHAT_DATABASE, EVENTO_DATABASE_APERTURA, type VarianteDatabase, type StatoChatEsistente } from './database-bot';
+import { parseSettingsDatabase, scegliVariante, motivoChatNonRiapribile, FUNNEL_CHAT_DATABASE, EVENTO_DATABASE_APERTURA, type VarianteDatabase, type StatoChatEsistente, quotaPoolSulNumero, ePool3nr, testoApertura3nr, varianteDaTemplateSid, tuttiISidDatabase, databaseContextNote } from './database-bot';
 import { parseTettiNumeri, type StatoQualitaLetto } from './tetti-numeri';
 import { giornoRoma } from './qualita-numeri';
 
@@ -20,6 +20,8 @@ type Mondo = {
   databaseOggi: Record<string, number>;
   /** Aperture dei pool gia' fatte oggi, per numero. */
   poolOggi?: Record<string, number>;
+  /** Aperture dei pool di oggi, per numero e bucket. */
+  poolOggiBucket?: Record<string, Record<string, number>>;
   conteggioDatabaseRotto?: boolean;
   tetti: Record<string, number> | null;
   aperture: Record<string, number | null>;
@@ -76,7 +78,11 @@ function mondo(o: Partial<Mondo> = {}) {
       if (m.conteggioDatabaseRotto) return null;
       return numero ? (m.databaseOggi[numero] ?? 0) : Object.values(m.databaseOggi).reduce((a, b) => a + b, 0);
     },
-    contaPoolOggi: async (numero) => (m.poolOggi ?? {})[numero] ?? 0,
+    contaPoolOggi: async (numero, bucket) => {
+      const perBucket = (m.poolOggiBucket ?? {})[numero] ?? {};
+      if (bucket) return perBucket[bucket] ?? 0;
+      return (m.poolOggi ?? {})[numero] ?? Object.values(perBucket).reduce((x, y) => x + y, 0);
+    },
     numeri: () => [ELIXIR, N8061, N0047, P],
     tetti: async () => (m.tetti ? parseTettiNumeri(m.tetti) : null),
     statoQualita: async () => (m.qualita === undefined ? qualitaOggi(m.nowMs) : m.qualita),
@@ -826,5 +832,123 @@ describe("pool del CRM: DB_2026_09 al bot (PO 30/11/2026)", () => {
   it("fuori fascia: vale anche per il pool", async () => {
     const notte = mondo({ chat: VECCHIA, settings: POOL, nowMs: Date.parse('2026-11-12T23:30:00+01:00') });
     expect(await enroll(notte.deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'fuori_fascia' });
+  });
+});
+
+describe("pool 3NR: quota composta e apertura dedicata (titolare 30/11/2026)", () => {
+  const VECCHIA = { esiste: true as const, conversationId: 900, crmLeadId: 'lead-vecchio', crmFunnel: 'CORSO 10 ORE' };
+  const QUOTE = { DB_2026_09: 3, DB_3NR_2026_10: 2 };
+  const BASE = { attivo: true, giorni_fermo: 7, riapri_tutti: true, tetto_giorno: 50, tetto_numero: 11, pool_per_numero: 5 };
+  const ACCESO = { ...BASE, pool_quote: QUOTE, pool_3nr_attivo: true };
+  const SETT = { ...ARGS, pool: 'DB_2026_09' };
+  const TRE = { ...ARGS, pool: 'DB_3NR_2026_10' };
+  const SID3 = 'HX3nr';
+  beforeEach(() => { vi.stubEnv('DATABASE_OPENING_SID_3NR', SID3); });
+
+  it("impostazioni: pool_quote e pool_3nr_attivo; quota del numero con e senza 3NR pronto", () => {
+    const s = parseSettingsDatabase(ACCESO);
+    expect(s).toMatchObject({ poolQuote: QUOTE, pool3nrAttivo: true });
+    expect(parseSettingsDatabase(BASE)).toMatchObject({ poolQuote: null, pool3nrAttivo: false });
+    expect(quotaPoolSulNumero(s, 'DB_2026_09', true)).toEqual({ quota: 3, totale: 5 });
+    expect(quotaPoolSulNumero(s, 'DB_3NR_2026_10', true)).toEqual({ quota: 2, totale: 5 });
+    // 3NR non pronto su quel numero: settembre si prende tutto.
+    expect(quotaPoolSulNumero(s, 'DB_2026_09', false)).toEqual({ quota: 5, totale: 5 });
+    expect(quotaPoolSulNumero(s, 'DB_3NR_2026_10', false)).toEqual({ quota: 0, totale: 5 });
+    // Senza pool_quote: come prima, e il 3NR resta a zero.
+    const vecchio = parseSettingsDatabase(BASE);
+    expect(quotaPoolSulNumero(vecchio, 'DB_2026_09', true)).toEqual({ quota: 5, totale: 5 });
+    expect(quotaPoolSulNumero(vecchio, 'DB_3NR_2026_10', true)).toEqual({ quota: 0, totale: 5 });
+    expect(ePool3nr('DB_3NR_2026_10')).toBe(true);
+    expect(ePool3nr('DB_2026_09')).toBe(false);
+  });
+
+  it.each([
+    ['interruttore spento', { ...BASE, pool_quote: QUOTE }, SID3],
+    ['SID assente', ACCESO, ''],
+  ])("3NR con %s: non adesso, nessuna scrittura", async (_n, settings, sid) => {
+    vi.stubEnv('DATABASE_OPENING_SID_3NR', sid);
+    const { deps, chiamate } = mondo({ chat: VECCHIA, settings });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_non_aperto', dettaglio: 'pool_3nr_spento' });
+    expect(chiamate.aggiorna).toHaveLength(0);
+    expect(chiamate.invia).toHaveLength(0);
+  });
+
+  it("3NR con chat: riapre dal suo numero con il SOLO template dedicato, anche chat del GDO, in pausa e mai risposto", async () => {
+    const { deps, chiamate, eventi } = mondo({
+      chat: VECCHIA, settings: ACCESO, stato: { chatGdo: true, haRisposto: false, pausata: true },
+    });
+    const r = await enroll(deps, TRE);
+    expect(r).toMatchObject({ tipo: 'aperto', ok: true, variante: '3nr', numero: N0047, riaperta: true });
+    expect(chiamate.invia[0]).toMatchObject({ sid: SID3, etichetta: 'Apertura database 3nr' });
+    expect(chiamate.invia[0].testo).toBe(testoApertura3nr('Giulia'));
+    expect(chiamate.aggiorna[0].patch).toMatchObject({ gdo_agenda_at: null, ai_paused_at: null });
+    expect('wa_number' in chiamate.aggiorna[0].patch).toBe(false);
+    expect(eventi.find((e) => e.type === EVENTO_DATABASE_APERTURA)?.payload).toMatchObject({ pool: 'DB_3NR_2026_10', variante: '3nr', sid: SID3 });
+  });
+
+  it("3NR: opt-out e numero senza WhatsApp restano fuori", async () => {
+    const { deps, chiamate } = mondo({ chat: VECCHIA, settings: ACCESO, stato: { optOut: true } });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_esistente', dettaglio: 'opt_out' });
+    expect(chiamate.invia).toHaveLength(0);
+  });
+
+  it("3NR senza chat: chat nuova sul numero HIGH meno carico (fra quelli con il 3NR approvato)", async () => {
+    const { deps, chiamate } = mondo({
+      chat: { esiste: false }, settings: ACCESO,
+      poolOggiBucket: { [ELIXIR]: { DB_2026_09: 2 }, [N8061]: { DB_3NR_2026_10: 1 } },
+      qualita: qualitaOggi(ADESSO, { [N0047]: 'MEDIUM' }),
+      approvati: { [ELIXIR]: [SID3], [N8061]: [SID3], [N0047]: [SID3], [P]: [] },
+    });
+    const r = await enroll(deps, TRE);
+    expect(r).toMatchObject({ tipo: 'aperto', variante: '3nr', numero: N8061 });
+    expect(chiamate.creaChat[0]).toMatchObject({ mittente: N8061 });
+  });
+
+  it("3NR: template non approvato sull'account del numero della chat = non adesso solo per lui", async () => {
+    const { deps, chiamate } = mondo({ chat: VECCHIA, settings: ACCESO, approvati: { [N0047]: [SID.a] } });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_attiva', dettaglio: 'numero_chat_non_disponibile' });
+    expect(chiamate.invia).toHaveLength(0);
+  });
+
+  it("3NR senza chat e nessun account approvato: non adesso per tutti", async () => {
+    const { deps } = mondo({ chat: { esiste: false }, settings: ACCESO, approvati: {} });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_non_aperto', dettaglio: 'nessun_numero' });
+  });
+
+  it("3NR: la sua quota di 2 sul numero", async () => {
+    const { deps } = mondo({ chat: VECCHIA, settings: ACCESO, poolOggiBucket: { [N0047]: { DB_3NR_2026_10: 2 } } });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'numero_chat_non_disponibile' });
+  });
+
+  it("settembre: 3 quando il 3NR e' pronto sul numero, 5 quando non lo e'", async () => {
+    const pronto = mondo({ chat: VECCHIA, settings: ACCESO, poolOggiBucket: { [N0047]: { DB_2026_09: 3 } } });
+    expect(await enroll(pronto.deps, SETT)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'numero_chat_non_disponibile' });
+    const nonApprovato = mondo({
+      chat: VECCHIA, settings: ACCESO, poolOggiBucket: { [N0047]: { DB_2026_09: 3 } }, approvati: { [N0047]: [SID.a, SID.b, SID.c, SID.d] },
+    });
+    expect(await enroll(nonApprovato.deps, SETT)).toMatchObject({ tipo: 'aperto', numero: N0047 });
+    const spento = mondo({ chat: VECCHIA, settings: { ...ACCESO, pool_3nr_attivo: false }, poolOggiBucket: { [N0047]: { DB_2026_09: 4 } } });
+    const r = await enroll(spento.deps, SETT);
+    expect(r).toMatchObject({ tipo: 'aperto' });
+    expect((r as { variante: string }).variante).not.toBe('3nr');
+    const pieno = mondo({ chat: VECCHIA, settings: { ...ACCESO, pool_3nr_attivo: false }, poolOggiBucket: { [N0047]: { DB_2026_09: 5 } } });
+    expect(await enroll(pieno.deps, SETT)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'numero_chat_non_disponibile' });
+  });
+
+  it("il totale resta 5 anche se il 3NR si accende dopo che settembre ha fatto 5", async () => {
+    const { deps } = mondo({ chat: VECCHIA, settings: ACCESO, poolOggiBucket: { [N0047]: { DB_2026_09: 5 } } });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'numero_chat_non_disponibile' });
+  });
+
+  it("settembre senza pool_quote: resta come oggi (5 a numero, varianti del pool, nessuna verifica 3NR)", async () => {
+    const { deps, chiamate } = mondo({ chat: VECCHIA, settings: { ...BASE, pool_varianti: ['a'] }, poolOggi: { [N0047]: 4 } });
+    expect(await enroll(deps, SETT)).toMatchObject({ tipo: 'aperto', variante: 'a' });
+    expect(chiamate.approvato.some(([sid]) => sid === SID3)).toBe(false);
+  });
+
+  it("nota per Marta e congedo riconoscono la variante 3nr", () => {
+    expect(varianteDaTemplateSid(SID3)).toBe('3nr');
+    expect(tuttiISidDatabase()).toContain(SID3);
+    expect(databaseContextNote({ variante: '3nr', offertaBfNelPrompt: false })).toMatch(/APPUNTAMENTO MANCATO/);
   });
 });

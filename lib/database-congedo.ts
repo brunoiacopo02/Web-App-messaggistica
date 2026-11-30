@@ -12,7 +12,7 @@ import { sendFreeText } from './twilio';
 import { sendOutcome } from './bot-outcome';
 import {
   EVENTO_DATABASE_NON_INTERESSA, PULSANTE_NON_INTERESSA, TESTO_CONGEDO_DATABASE, notaNonInteressaDatabase,
-  type VarianteDatabase,
+  type VarianteApertura,
 } from './database-bot';
 
 type Supa = ReturnType<typeof getSupabaseAdmin>;
@@ -26,7 +26,7 @@ type Supa = ReturnType<typeof getSupabaseAdmin>;
  */
 export async function congedoDatabase(
   supabase: Supa,
-  c: { conversationId: number; phone: string; from: string; crmLeadId: string | null; variante: VarianteDatabase | null },
+  c: { conversationId: number; phone: string; from: string; crmLeadId: string | null; variante: VarianteApertura | null },
 ): Promise<{ chiusa: boolean }> {
   const sent = await sendFreeText({ to: c.phone, body: TESTO_CONGEDO_DATABASE, from: c.from });
   await supabase.from('messages').insert({
