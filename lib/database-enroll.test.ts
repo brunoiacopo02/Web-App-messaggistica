@@ -18,6 +18,8 @@ type Mondo = {
   chat: ChatDelNumero | null;
   /** Aperture database gia' fatte oggi, per numero. */
   databaseOggi: Record<string, number>;
+  /** Aperture dei pool gia' fatte oggi, per numero. */
+  poolOggi?: Record<string, number>;
   conteggioDatabaseRotto?: boolean;
   tetti: Record<string, number> | null;
   aperture: Record<string, number | null>;
@@ -74,6 +76,7 @@ function mondo(o: Partial<Mondo> = {}) {
       if (m.conteggioDatabaseRotto) return null;
       return numero ? (m.databaseOggi[numero] ?? 0) : Object.values(m.databaseOggi).reduce((a, b) => a + b, 0);
     },
+    contaPoolOggi: async (numero) => (m.poolOggi ?? {})[numero] ?? 0,
     numeri: () => [ELIXIR, N8061, N0047, P],
     tetti: async () => (m.tetti ? parseTettiNumeri(m.tetti) : null),
     statoQualita: async () => (m.qualita === undefined ? qualitaOggi(m.nowMs) : m.qualita),
@@ -699,5 +702,106 @@ describe("riapri_tutti: scrivere a tutti (PO 12/11/2026)", () => {
     expect(motivoChatNonRiapribile({ ...s, optOut: true }, { nowMs: ADESSO, giorni: 7, tutti: true })).toBe('opt_out');
     expect(motivoChatNonRiapribile({ ...s, giaAperturaBf: true }, { nowMs: ADESSO, giorni: 7, tutti: true })).toBe('gia_apertura_bf');
     expect(motivoChatNonRiapribile(s, { nowMs: ADESSO, giorni: 7, tutti: true, soloChiHaRisposto: true })).toBe('mai_risposto');
+  });
+});
+
+describe("pool del CRM: DB_2026_09 al bot (PO 30/11/2026)", () => {
+  const VECCHIA = { esiste: true as const, conversationId: 900, crmLeadId: 'lead-vecchio', crmFunnel: 'CORSO 10 ORE' };
+  const MARKETING = { attivo: true, giorni_fermo: 7, riapri_tutti: true, tetto_giorno: 50, tetto_numero: 11 };
+  const POOL = { ...MARKETING, pool_per_numero: 5 };
+  const ARGS_POOL = { ...ARGS, pool: 'DB_2026_09' };
+
+  it("impostazioni: pool_per_numero, pool_numeri, pool_varianti; assenti = pool spento", () => {
+    expect(parseSettingsDatabase(MARKETING)).toMatchObject({ poolPerNumero: 0, poolNumeri: null, poolVarianti: null });
+    expect(parseSettingsDatabase({ ...POOL, pool_numeri: ['+39 352 0158061'], pool_varianti: ['A', 'zz'] }))
+      .toMatchObject({ poolPerNumero: 5, poolNumeri: ['393520158061'], poolVarianti: ['a'] });
+    expect(parseSettingsDatabase({ ...POOL, pool_per_numero: -1 }).poolPerNumero).toBe(0);
+  });
+
+  it("pool spento (pool_per_numero assente): non si apre, nessuna scrittura", async () => {
+    const { deps, chiamate } = mondo({ chat: VECCHIA, settings: MARKETING });
+    expect(await enroll(deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_non_aperto', dettaglio: 'pool_spento' });
+    expect(chiamate.aggiorna).toHaveLength(0);
+    expect(chiamate.invia).toHaveLength(0);
+  });
+
+  it("apre la chat della persona, segna il pool nell'evento e NON guarda i tetti del marketing", async () => {
+    // Marketing pieno: 50 aperture oggi, 11 per ogni numero, quota riaperture a zero.
+    const pieno = { [ELIXIR]: 11, [N8061]: 11, [N0047]: 11, [P]: 17 };
+    const { deps, chiamate, eventi } = mondo({ chat: VECCHIA, settings: { ...POOL, riaperture_max_giorno: 0 }, databaseOggi: pieno });
+    const r = await enroll(deps, ARGS_POOL);
+    expect(r).toMatchObject({ tipo: 'aperto', ok: true, conversationId: 900, numero: N0047, riaperta: true });
+    expect(chiamate.creaChat).toHaveLength(0);
+    expect(chiamate.aggiorna[0].patch).toMatchObject({ crm_funnel: FUNNEL_CHAT_DATABASE, crm_lead_id: 'lead-1' });
+    expect(eventi.find((e) => e.type === EVENTO_DATABASE_APERTURA)?.payload).toMatchObject({ pool: 'DB_2026_09', riaperta: true, numero: N0047 });
+  });
+
+  it("il marketing resta com'era: le aperture del pool non gli tolgono posto, e il suo evento non ha `pool`", async () => {
+    const { deps, eventi } = mondo({ chat: VECCHIA, settings: POOL, poolOggi: { [ELIXIR]: 5, [N8061]: 5, [N0047]: 5, [P]: 5 } });
+    expect(await enroll(deps)).toMatchObject({ tipo: 'aperto', numero: N0047 });
+    expect('pool' in eventi.find((e) => e.type === EVENTO_DATABASE_APERTURA)!.payload).toBe(false);
+    const pieno = mondo({ chat: VECCHIA, settings: POOL, databaseOggi: { [ELIXIR]: 20, [N8061]: 20, [N0047]: 10 } });
+    expect(await enroll(pieno.deps)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'tetto_giorno' });
+  });
+
+  it("quota del pool per numero: pieno il numero della chat si passa a un altro, tutti pieni = non adesso", async () => {
+    const uno = mondo({ chat: VECCHIA, settings: POOL, poolOggi: { [N0047]: 5, [ELIXIR]: 2, [N8061]: 1, [P]: 3 } });
+    expect(await enroll(uno.deps, ARGS_POOL)).toMatchObject({ tipo: 'aperto', numero: N8061 });
+    expect(uno.chiamate.aggiorna[0].patch).toMatchObject({ wa_number: N8061 });
+    const tutti = mondo({ chat: VECCHIA, settings: POOL, poolOggi: { [N0047]: 5, [ELIXIR]: 5, [N8061]: 5, [P]: 5 } });
+    expect(await enroll(tutti.deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_non_aperto', dettaglio: 'nessun_numero' });
+    expect(tutti.chiamate.invia).toHaveLength(0);
+  });
+
+  it("pool_numeri (o, se assente, numeri) restringe il giro del pool: lo 0042 resta fuori", async () => {
+    const conPool = mondo({ chat: VECCHIA, settings: { ...POOL, pool_numeri: [ELIXIR] } });
+    expect(await enroll(conPool.deps, ARGS_POOL)).toMatchObject({ tipo: 'aperto', numero: ELIXIR });
+    const conNumeri = mondo({ chat: VECCHIA, settings: { ...POOL, numeri: [N8061] } });
+    expect(await enroll(conNumeri.deps, ARGS_POOL)).toMatchObject({ tipo: 'aperto', numero: N8061 });
+    // `pool_numeri` non tocca il marketing.
+    const marketing = mondo({ chat: VECCHIA, settings: { ...POOL, pool_numeri: [ELIXIR] } });
+    expect(await enroll(marketing.deps)).toMatchObject({ tipo: 'aperto', numero: N0047 });
+  });
+
+  it("varianti: pool_varianti, poi varianti_riapertura", async () => {
+    for (let id = 0; id < 5; id++) {
+      const a = mondo({ chat: { ...VECCHIA, conversationId: 900 + id }, settings: { ...POOL, pool_varianti: ['a'], varianti_riapertura: ['b'] } });
+      expect(await enroll(a.deps, ARGS_POOL)).toMatchObject({ tipo: 'aperto', variante: 'a' });
+      const b = mondo({ chat: { ...VECCHIA, conversationId: 900 + id }, settings: { ...POOL, varianti_riapertura: ['b'] } });
+      expect(await enroll(b.deps, ARGS_POOL)).toMatchObject({ tipo: 'aperto', variante: 'b' });
+    }
+  });
+
+  it("solo chi aveva risposto, anche senza solo_chi_ha_risposto nelle impostazioni", async () => {
+    const { deps, chiamate } = mondo({ chat: VECCHIA, settings: POOL, stato: { haRisposto: false } });
+    expect(await enroll(deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_esistente', dettaglio: 'mai_risposto' });
+    expect(chiamate.invia).toHaveLength(0);
+  });
+
+  it.each([
+    ['opt_out', { optOut: true }],
+    ['senza_whatsapp', { senzaWhatsapp: true }],
+  ])("%s: fuori anche dal pool", async (dettaglio, stato) => {
+    const { deps, chiamate } = mondo({ chat: VECCHIA, settings: POOL, stato });
+    expect(await enroll(deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_esistente', dettaglio });
+    expect(chiamate.invia).toHaveLength(0);
+  });
+
+  it("chat viva: si riprova piu' avanti", async () => {
+    const { deps } = mondo({ chat: VECCHIA, settings: POOL, stato: { ultimoMessaggioMs: ADESSO - 2 * 24 * 3600_000 } });
+    expect(await enroll(deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_attiva' });
+  });
+
+  it("nessuna chat col bot: niente apertura a freddo, rifiuto definitivo", async () => {
+    const { deps, chiamate } = mondo({ chat: { esiste: false }, settings: POOL });
+    expect(await enroll(deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_esistente', dettaglio: 'pool_senza_chat' });
+    expect(chiamate.creaChat).toHaveLength(0);
+  });
+
+  it("numero non HIGH o fuori fascia: valgono anche per il pool", async () => {
+    const low = mondo({ chat: VECCHIA, settings: { ...POOL, pool_numeri: [N0047] }, qualita: qualitaOggi(ADESSO, { [N0047]: 'MEDIUM' }) });
+    expect(await enroll(low.deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'nessun_numero' });
+    const notte = mondo({ chat: VECCHIA, settings: POOL, nowMs: Date.parse('2026-11-12T23:30:00+01:00') });
+    expect(await enroll(notte.deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'fuori_fascia' });
   });
 });

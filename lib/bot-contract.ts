@@ -53,6 +53,22 @@ export interface BotIntakePayload {
    * assente = lead ordinario, tutto come prima.
    */
   database?: boolean;
+  /**
+   * Contratto v1.19 (PO 30/11/2026): il lead di database viene da un POOL del CRM (es.
+   * `DB_2026_09`, i contatti di settembre che avevano gia' risposto al bot), non dalla
+   * coda marketing. Le sue aperture hanno una quota loro (`pool_per_numero` in
+   * `app_settings.database_bot`) e non consumano i tetti del marketing. Vale solo con
+   * `database: true` e solo una sigla pulita (maiuscole, cifre, `_`, 3-40 caratteri);
+   * assente = database della coda marketing, tutto come prima.
+   */
+  pool?: string;
+}
+
+/** La sigla di un pool del CRM: `DB_2026_09`. Qualunque altra cosa = nessun pool. */
+export function parsePoolIntake(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim().toUpperCase();
+  return /^[A-Z0-9_]{3,40}$/.test(t) ? t : null;
 }
 
 /** Come e' arrivato il lead del lancio: dalla lista AC 132 o dal pulsante della live. */
@@ -221,6 +237,8 @@ export function parseIntakePayload(
       codaMarketing: o.codaMarketing === true,
       // Solo `true` vale, e il campo esiste solo allora: un payload senza resta identico.
       ...(o.database === true ? { database: true } : {}),
+      // Il pool conta solo sui lead di database (v1.19).
+      ...(o.database === true && parsePoolIntake(o.pool) ? { pool: parsePoolIntake(o.pool) as string } : {}),
       // Solo uno slug dei sei corsi: qualunque altra cosa = corso non noto (campo assente).
       ...(typeof o.professione === 'string' && isSlugProfessione(o.professione.trim())
         ? { professione: o.professione.trim() as SlugProfessione } : {}),

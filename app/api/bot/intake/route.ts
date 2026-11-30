@@ -123,6 +123,8 @@ export async function POST(req: NextRequest) {
     try {
       const r = await enrollDatabaseLead(supabase, {
         phone, firstName: p.name, email: p.email, crmLeadId: p.leadId, crmFunnel: p.funnel,
+        // Contratto v1.19: lead di un pool del CRM (quota `pool_per_numero`, non i tetti del marketing).
+        ...(p.pool ? { pool: p.pool } : {}),
       });
       if (r.tipo === 'rifiuto') {
         return NextResponse.json({
@@ -137,7 +139,7 @@ export async function POST(req: NextRequest) {
       }
       await supabase.from('event_log').insert({
         type: 'bot_intake',
-        payload: { crmLeadId: p.leadId, conversationId: r.conversationId, ok: r.ok, database: true, variante: r.variante } as never,
+        payload: { crmLeadId: p.leadId, conversationId: r.conversationId, ok: r.ok, database: true, variante: r.variante, ...(p.pool ? { pool: p.pool } : {}) } as never,
         message: `[bot-fissatore] intake lead di database ${p.leadId} → conv ${r.conversationId} (variante ${r.variante})`,
         level: 'info',
       });

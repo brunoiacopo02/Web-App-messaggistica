@@ -335,3 +335,17 @@ describe('campo riscaldamento', () => {
     }
   });
 });
+
+describe('pool (contratto v1.19, PO 30/11/2026)', () => {
+  const b = { leadId: 'L', phone: '+393331234567', companyId: 'fenice' };
+  it('vale solo sui lead di database e solo con una sigla pulita', () => {
+    expect(parseIntakePayload({ ...b, database: true, pool: 'DB_2026_09' })).toMatchObject({ ok: true, value: { database: true, pool: 'DB_2026_09' } });
+    expect(parseIntakePayload({ ...b, database: true, pool: ' db_2026_09 ' })).toMatchObject({ ok: true, value: { pool: 'DB_2026_09' } });
+    for (const pool of ['', 'x', 'DB 2026', 42, null, 'DB-2026-09']) {
+      const r = parseIntakePayload({ ...b, database: true, pool });
+      expect(r.ok && 'pool' in r.value).toBe(false);
+    }
+    const senzaDatabase = parseIntakePayload({ ...b, pool: 'DB_2026_09' });
+    expect(senzaDatabase.ok && 'pool' in senzaDatabase.value).toBe(false);
+  });
+});
