@@ -45,6 +45,7 @@ import type { getSupabaseAdmin } from './supabase/admin';
 import { numeroPrimario, numeriSecondari } from './mittente';
 import { credenzialiPerMittente } from './twilio-account';
 import { getTettiNumeri } from './tetti-numeri';
+import { aggiornaFrenoDatabase } from './freno-database';
 
 type Supa = ReturnType<typeof getSupabaseAdmin>;
 
@@ -390,5 +391,10 @@ export async function eseguiControlloQualita(supabase: Supa, adesso: Date = new 
       message: `[qualita-numeri] ${a.tipo} ${a.numero}${auto ? '' : ' (solo simulato: QUALITA_NUMERI_AUTO=off)'}`,
     });
   }
-  return { ok: true as const, oggi, auto, letture, azioni: r.azioni, tetti: cambiaTetti ? r.tetti : tetti };
+  // Freno delle aperture database (titolare 30/11/2026, lib/freno-database.ts): sullo
+  // stato appena scritto e sui tetti in vigore. Non lancia: non ferma il controllo.
+  const freno = await aggiornaFrenoDatabase(supabase, {
+    oggi, adesso, stato: statoDaScrivere, tetti: cambiaTetti ? r.tetti : tetti, primario, secondari,
+  });
+  return { ok: true as const, oggi, auto, letture, azioni: r.azioni, tetti: cambiaTetti ? r.tetti : tetti, freno };
 }

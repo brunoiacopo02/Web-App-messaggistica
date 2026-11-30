@@ -155,12 +155,17 @@ export type SettingsDatabase = {
   poolNumeri: string[] | null;
   /** `pool_varianti`: le varianti del pool. Assente = `varianti_riapertura`, poi quelle in rotazione. */
   poolVarianti: VarianteDatabase[] | null;
+  /**
+   * `freno.disattivato: true` (titolare 30/11/2026): interruttore d'emergenza del freno
+   * della qualita' (lib/freno-database.ts). Assente/falso = la rete e' accesa.
+   */
+  frenoDisattivato: boolean;
 };
 
 export const SETTINGS_DATABASE_SPENTO: SettingsDatabase = {
   attivo: false, tettoGiorno: TETTO_GIORNO_DEFAULT, tettoNumero: TETTO_NUMERO_DEFAULT, varianti: [...VARIANTI_DATABASE],
   fuoriTetto: false, numeri: null, riprendiChatDopoGiorni: null, riapertureMaxGiorno: null, variantiRiapertura: null,
-  soloChiHaRisposto: false, riapriTutti: false, poolPerNumero: 0, poolNumeri: null, poolVarianti: null,
+  soloChiHaRisposto: false, riapriTutti: false, poolPerNumero: 0, poolNumeri: null, poolVarianti: null, frenoDisattivato: false,
 };
 
 /** Solo le cifre del numero: `whatsapp:+39 352...` e `39352...` sono lo stesso numero. */
@@ -207,6 +212,7 @@ export function parseSettingsDatabase(raw: unknown): SettingsDatabase {
     poolPerNumero: tetto(o.pool_per_numero, 0),
     poolNumeri: listaNumeri(o.pool_numeri),
     poolVarianti: listaVarianti(o.pool_varianti),
+    frenoDisattivato: !!o.freno && typeof o.freno === 'object' && (o.freno as Record<string, unknown>).disattivato === true,
   };
 }
 

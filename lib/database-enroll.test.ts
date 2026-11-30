@@ -3,6 +3,7 @@ import { enrollDatabaseLead, chiaveTelefono, depsDatabase, type DepsDatabase, ty
 import { parseSettingsDatabase, scegliVariante, motivoChatNonRiapribile, FUNNEL_CHAT_DATABASE, EVENTO_DATABASE_APERTURA, type VarianteDatabase, type StatoChatEsistente } from './database-bot';
 import { parseTettiNumeri, type StatoQualitaLetto } from './tetti-numeri';
 import { giornoRoma } from './qualita-numeri';
+import type { StatoFreno } from './freno-database';
 
 const P = 'whatsapp:+393520413199';
 const ELIXIR = 'whatsapp:+393522018718';
@@ -37,6 +38,8 @@ type Mondo = {
   riaperteOggi?: number;
   /** Stato del cron qualita-numeri; assente = tutti HIGH oggi e nessuna pausa. */
   qualita?: StatoQualitaLetto | null;
+  /** Stato del freno della qualita'; assente = spento. */
+  freno?: StatoFreno | null;
 };
 
 /** Stato qualita' con la lettura di oggi per ogni numero (default HIGH). */
@@ -66,6 +69,7 @@ function mondo(o: Partial<Mondo> = {}) {
   const deps: DepsDatabase = {
     nowMs: () => m.nowMs,
     leggiSettings: async () => { chiamate.leggiSettings++; return parseSettingsDatabase(m.settings); },
+    freno: async () => (m.freno === undefined ? { attivo: false, dal: null, motivo: null } : m.freno),
     chatDelNumero: async () => { chiamate.chatDelNumero++; return m.chat; },
     statoChat: async () => (m.stato === null ? null : {
       waNumber: N0047, ultimoMessaggioMs: m.nowMs - 40 * 24 * 3600_000, pausata: false, chatGdo: false, lancioInCorso: false,
@@ -826,5 +830,39 @@ describe("pool del CRM: DB_2026_09 al bot (PO 30/11/2026)", () => {
   it("fuori fascia: vale anche per il pool", async () => {
     const notte = mondo({ chat: VECCHIA, settings: POOL, nowMs: Date.parse('2026-11-12T23:30:00+01:00') });
     expect(await enroll(notte.deps, ARGS_POOL)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'fuori_fascia' });
+  });
+});
+
+describe('freno della qualita (titolare 30/11/2026)', () => {
+  const FERMO: StatoFreno = { attivo: true, dal: '2026-11-12', motivo: '4 numeri LOW su 7' };
+  it.each([
+    ['marketing', ARGS],
+    ['pool', { ...ARGS, pool: 'DB_2026_09' }],
+  ])('fermo attivo: %s non aperto (freno_qualita), niente chat, niente Twilio', async (_n, args) => {
+    const { deps, chiamate, eventi } = mondo({ freno: FERMO, settings: { attivo: true, pool_per_numero: 5 } });
+    const r = await enroll(deps, args);
+    expect(r).toEqual({ tipo: 'rifiuto', motivo: 'database_non_aperto', dettaglio: 'freno_qualita' });
+    expect(chiamate.chatDelNumero).toBe(0);
+    expect(chiamate.creaChat).toHaveLength(0);
+    expect(chiamate.invia).toHaveLength(0);
+    expect(chiamate.approvato).toHaveLength(0);
+    expect(eventi[0].payload).toMatchObject({ dettaglio: 'freno_qualita', frenoDal: '2026-11-12' });
+  });
+  it('fermo spento: si apre come sempre', async () => {
+    const { deps } = mondo({ freno: { attivo: false, dal: null, motivo: null } });
+    expect((await enroll(deps)).tipo).toBe('aperto');
+  });
+  it('freno illeggibile: non si apre (fallisce chiuso)', async () => {
+    const { deps, chiamate } = mondo({ freno: null });
+    expect(await enroll(deps)).toEqual({ tipo: 'rifiuto', motivo: 'database_non_aperto', dettaglio: 'freno_illeggibile' });
+    expect(chiamate.invia).toHaveLength(0);
+  });
+  it('interruttore `freno.disattivato`: il fermo non si applica', async () => {
+    const { deps } = mondo({ freno: FERMO, settings: { attivo: true, freno: { disattivato: true } } });
+    expect((await enroll(deps)).tipo).toBe('aperto');
+  });
+  it('database spento: resta `spento` anche col fermo', async () => {
+    const { deps } = mondo({ freno: FERMO, settings: { attivo: false } });
+    expect(await enroll(deps)).toMatchObject({ dettaglio: 'spento' });
   });
 });
