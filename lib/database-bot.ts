@@ -54,7 +54,18 @@ export const ENV_SID_DATABASE: Record<VarianteDatabase, string> = {
  * in VARIANTI_DATABASE, non si accende con `varianti` e i lead dei pool 3NR usano solo lei.
  */
 export const VARIANTE_3NR = '3nr' as const;
-export type VarianteApertura = VarianteDatabase | typeof VARIANTE_3NR;
+/**
+ * Seconda apertura 3NR, SENZA pulsanti, con una domanda aperta (titolare 30/11/2026): test
+ * A/B con `3nr`, una variante per chat (stabile sull'id), meta' e meta'. Entra nel giro solo
+ * quando e' approvata su TUTTI i numeri del pool; fino ad allora parte solo `3nr`.
+ */
+export const VARIANTE_3NR_DOMANDA = '3nr_domanda' as const;
+export const VARIANTI_3NR = [VARIANTE_3NR, VARIANTE_3NR_DOMANDA] as const;
+export type Variante3nr = (typeof VARIANTI_3NR)[number];
+export type VarianteApertura = VarianteDatabase | Variante3nr;
+export function eVariante3nr(v: string | null | undefined): v is Variante3nr {
+  return v === VARIANTE_3NR || v === VARIANTE_3NR_DOMANDA;
+}
 /**
  * Creato e inviato a Meta (MARKETING) il 30/11/2026 con scripts/crea-template-apertura-database-3nr.ts:
  * principale HX7152b8ffd5bfe4d28f0009d561dc36eb (va in questa env), slot 2
@@ -62,6 +73,13 @@ export type VarianteApertura = VarianteDatabase | typeof VARIANTE_3NR;
  */
 export const ENV_SID_DATABASE_3NR = 'DATABASE_OPENING_SID_3NR';
 export const NOME_TEMPLATE_DATABASE_3NR = 'fenice_apertura_database_3nr_v1';
+/**
+ * Creato e inviato a Meta (MARKETING) il 30/11/2026 (script 3NR con `--domanda`): principale
+ * HX828b2e0a7a8906397c3fecf35532fa74 (va in questa env), slot 2 HXc685dc2444dd8f6cb61f97d78ed97d56,
+ * slot 3 HX464cd245f77eeaa1ec01085354ee1431.
+ */
+export const ENV_SID_DATABASE_3NR_DOMANDA = 'DATABASE_OPENING_SID_3NR_DOMANDA';
+export const NOME_TEMPLATE_DATABASE_3NR_DOMANDA = 'fenice_apertura_database_3nr_domanda_v1';
 /** Prefisso dei bucket CRM dei pool 3NR (`DB_3NR_2026_10`, ...). */
 export const PREFISSO_POOL_3NR = 'DB_3NR_';
 
@@ -74,7 +92,26 @@ export function sidDatabase3nrDaEnv(env: Env = process.env): string | null {
   return (env[ENV_SID_DATABASE_3NR] ?? '').trim() || null;
 }
 
-export const ENV_KEYS_DATABASE: readonly string[] = [...VARIANTI_DATABASE.map((v) => ENV_SID_DATABASE[v]), ENV_SID_DATABASE_3NR];
+/** Il SID (account principale) dell'apertura 3NR a domanda aperta; null = env assente. */
+export function sidDatabase3nrDomandaDaEnv(env: Env = process.env): string | null {
+  return (env[ENV_SID_DATABASE_3NR_DOMANDA] ?? '').trim() || null;
+}
+
+/** Il SID di una variante 3NR (null = env assente). */
+export function sidVariante3nr(v: Variante3nr, env: Env = process.env): string | null {
+  return v === VARIANTE_3NR ? sidDatabase3nrDaEnv(env) : sidDatabase3nrDomandaDaEnv(env);
+}
+
+/**
+ * La variante 3NR della chat: `3nr` finche' la domanda non e' pronta su tutti i numeri,
+ * poi ripartizione stabile per id della chat, meta' e meta' (come le varianti a-d).
+ */
+export function scegliVariante3nr(conversationId: number, domandaPronta: boolean): Variante3nr {
+  if (!domandaPronta) return VARIANTE_3NR;
+  return ((Math.trunc(conversationId) % 2) + 2) % 2 === 0 ? VARIANTE_3NR : VARIANTE_3NR_DOMANDA;
+}
+
+export const ENV_KEYS_DATABASE: readonly string[] = [...VARIANTI_DATABASE.map((v) => ENV_SID_DATABASE[v]), ENV_SID_DATABASE_3NR, ENV_SID_DATABASE_3NR_DOMANDA];
 
 export const NOME_TEMPLATE_DATABASE: Record<VarianteDatabase, string> = {
   bf: 'fenice_apertura_database_bf_v1',
@@ -98,14 +135,15 @@ export function sidDatabaseDaEnv(env: Env = process.env): Partial<Record<Variant
 
 /** Tutti i SID database configurati: entrano nello sblocco MARKETING e nel set "Marta". */
 export function tuttiISidDatabase(env: Env = process.env): string[] {
-  const tre = sidDatabase3nrDaEnv(env);
-  return [...Object.values(sidDatabaseDaEnv(env)), ...(tre ? [tre] : [])];
+  const tre = [sidDatabase3nrDaEnv(env), sidDatabase3nrDomandaDaEnv(env)].filter((s): s is string => !!s);
+  return [...Object.values(sidDatabaseDaEnv(env)), ...tre];
 }
 
 /** Da quale variante viene questo template (null = non e' un'apertura database). */
 export function varianteDaTemplateSid(sid: string | null | undefined, env: Env = process.env): VarianteApertura | null {
   if (!sid) return null;
   if (sid === sidDatabase3nrDaEnv(env)) return VARIANTE_3NR;
+  if (sid === sidDatabase3nrDomandaDaEnv(env)) return VARIANTE_3NR_DOMANDA;
   const mappa = sidDatabaseDaEnv(env);
   return VARIANTI_DATABASE.find((v) => mappa[v] === sid) ?? null;
 }
@@ -428,9 +466,19 @@ export const testoApertura3nr = (nome: string) =>
   `Ciao ${nome}, sono Marta di Fenice Academy. Qualche tempo fa avevamo fissato insieme un appuntamento con un nostro consulente, che poi non si è svolto. Lo riprendiamo da dove eravamo o ne fissiamo uno nuovo?`;
 export const PULSANTI_3NR = ['Riprendiamolo', 'Fissiamone uno nuovo', 'Non mi interessa'] as const;
 
+/**
+ * Il testo ESATTO della seconda apertura 3NR (titolare 30/11/2026), {{1}} = nome. Nessun
+ * pulsante: una domanda aperta che riapre la conversazione. Chiusura presunta ("prima di
+ * fissarne uno nuovo"), nessuna colpa, niente prezzi, offerte o promesse.
+ */
+export const testoApertura3nrDomanda = (nome: string) =>
+  `Ciao ${nome}, sono Marta di Fenice Academy. Qualche tempo fa avevamo fissato insieme un appuntamento con un nostro consulente, che poi non si è svolto. Prima di fissarne uno nuovo, raccontami: cosa ti aveva spinto a informarti sulle professioni digitali?`;
+
 /** Il corpo dell'apertura come lo legge il lead (va in cronologia: Mario lo rilegge). */
 export function testoAperturaDatabase(variante: VarianteApertura, nome: string): string {
-  return variante === VARIANTE_3NR ? testoApertura3nr(nome) : TESTI[variante](nome);
+  if (variante === VARIANTE_3NR) return testoApertura3nr(nome);
+  if (variante === VARIANTE_3NR_DOMANDA) return testoApertura3nrDomanda(nome);
+  return TESTI[variante](nome);
 }
 
 /** Il titolo del pulsante a risposta rapida presente su tutte e cinque le varianti. */
@@ -461,13 +509,25 @@ export function notaNonInteressaDatabase(variante: VarianteApertura | null): str
  * dell'offerta arrivano dalla nota del Black Friday evergreen, che per queste chat si
  * accende da sola (vedi lib/fenice-autoreply.ts).
  */
-const NOTA_3NR = [
-  "LEAD CON UN APPUNTAMENTO MANCATO: questa persona aveva gia' fissato con noi una videochiamata con un consulente, che poi non si e' svolta (non ha risposto alle chiamate di conferma). Adesso le abbiamo scritto NOI, col messaggio che vedi in cima alla cronologia, chiedendole se riprendere quell'appuntamento o fissarne uno nuovo. Non e' un lead appena iscritto: non dire che si e' appena registrata, non promettere accessi, email in arrivo, corsi gratuiti o materiali.",
-  "NESSUNA COLPA: non rinfacciarle l'appuntamento saltato e non chiederle perche'. Se si scusa o spiega, rispondi in una riga con leggerezza e vai avanti. Non inventare date, orari o nomi del consulente di quell'appuntamento: non li sai.",
-  "LA SUA PRIMA RISPOSTA puo' essere solo il testo di un pulsante (\"Riprendiamolo\", \"Fissiamone uno nuovo\"): vale come un si'. Le due risposte portano allo stesso punto, un appuntamento NUOVO: segui il flusso del manuale per fissarlo, con le domande di qualifica ridotte all'essenziale perche' ci conosce gia'.",
-  "SE NON SI RICORDA DI NOI: dille con semplicita' che tempo fa aveva chiesto informazioni sulle professioni digitali e aveva fissato una chiamata con un nostro consulente, e che se oggi non le interessa basta dirlo.",
-  "SE DICE CHE NON LE INTERESSA: salutala in una riga e chiudi, senza insistere e senza rilanciare.",
-];
+/**
+ * Nota per Marta sulle chat 3NR (titolare 30/11/2026): qualunque cosa risponda, si riprende
+ * la conversazione (interesse e qualifica breve del manuale) e, prima di fissare, si fa
+ * leva con garbo sul fatto che stavolta l'appuntamento deve svolgersi. Mai colpe.
+ */
+export function notaContesto3nr(variante: Variante3nr): string {
+  const primaRisposta = variante === VARIANTE_3NR
+    ? "LA SUA PRIMA RISPOSTA puo' essere solo il testo di un pulsante (\"Riprendiamolo\", \"Fissiamone uno nuovo\"): vale come un si', ma NON fissare subito. Ringraziala in una riga e riprendi la conversazione come sotto."
+    : "IL NOSTRO PRIMO MESSAGGIO le ha chiesto cosa l'aveva spinta a informarsi sulle professioni digitali: parti dalla sua risposta, mostrale che l'hai ascoltata e riprendi la conversazione come sotto, senza rifarle la stessa domanda.";
+  return [
+    "LEAD CON UN APPUNTAMENTO MANCATO: questa persona aveva gia' fissato con noi una videochiamata con un consulente, che poi non si e' svolta: alle chiamate di conferma non ha risposto e il consulente l'aspettava. Adesso le abbiamo scritto NOI, col messaggio che vedi in cima alla cronologia. Non e' un lead appena iscritto: non dire che si e' appena registrata, non promettere accessi, email in arrivo, corsi gratuiti o materiali.",
+    primaRisposta,
+    "RIPRENDI LA CONVERSAZIONE PRIMA DI FISSARE, qualunque cosa risponda: ricapisci il suo interesse (perche' si era informata, cosa cerca oggi) e rifai la qualifica breve come da manuale. Solo dopo proponi il nuovo appuntamento col flusso del manuale, con la chiusura presunta di sempre (proponi tu i giorni, mai \"se ti va\").",
+    "PRIMA DI FISSARE, CON GARBO: dille in una frase calda che stavolta ci teniamo che l'appuntamento si svolga davvero, perche' la volta scorsa il consulente l'aspettava e alle chiamate di conferma non siamo riusciti a sentirla. Il senso e' \"stavolta ci teniamo che si svolga\": chiedile di tenersi libera in quell'orario e di rispondere alla chiamata di conferma. MAI colpevolizzarla, mai toni duri o di rimprovero, mai chiederle perche' non aveva risposto.",
+    "SE SI SCUSA O SPIEGA: rispondi in una riga con leggerezza e vai avanti. Non inventare date, orari o nomi del consulente di quell'appuntamento: non li sai.",
+    "SE NON SI RICORDA DI NOI: dille con semplicita' che tempo fa aveva chiesto informazioni sulle professioni digitali e aveva fissato una chiamata con un nostro consulente, e che se oggi non le interessa basta dirlo.",
+    "SE DICE CHE NON LE INTERESSA: salutala in una riga e chiudi, senza insistere e senza rilanciare.",
+  ].join('\n');
+}
 
 export function databaseContextNote(i: {
   variante: VarianteApertura | null;
@@ -475,7 +535,7 @@ export function databaseContextNote(i: {
   /** Dopo il 30/11/2026 (titolare): l'offerta nominata nel primo messaggio e' scaduta. */
   offertaBfScaduta?: boolean;
 }): string {
-  if (i.variante === VARIANTE_3NR) return NOTA_3NR.join('\n');
+  if (eVariante3nr(i.variante)) return notaContesto3nr(i.variante);
   const righe = [
     "LEAD DI DATABASE RICONTATTATO: questa persona ci aveva chiesto informazioni tempo fa (mesi, a volte anni) e poi non ci siamo piu' sentiti. Adesso le abbiamo scritto NOI, col messaggio che vedi in cima alla cronologia. Non e' un lead appena iscritto: non dire che si e' appena registrata, non promettere accessi, email in arrivo, corsi gratuiti o materiali.",
     "SE NON SI RICORDA DI NOI o chiede perche' le scriviamo: dille con semplicita' che tempo fa aveva lasciato i suoi contatti per avere informazioni sulle professioni digitali, e che se oggi non le interessa basta dirlo. Non inventare quando, dove o per quale corso: non lo sai.",
