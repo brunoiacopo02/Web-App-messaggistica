@@ -36,6 +36,7 @@ import { apertureMarioOggi, inizioGiornataRoma } from './bot2-tetto';
 import { credenzialiPerMittente, eSuAltroAccount } from './twilio-account';
 import { registraAperturaMario } from './scelta-mittente';
 import { templateApprovatoSu } from './black-friday-apertura';
+import { leggiStatoFreno, type StatoFreno } from './freno-database';
 import {
   EVENTO_DATABASE_APERTURA, FUNNEL_CHAT_DATABASE, SETTING_DATABASE_BOT, cifreNumero, isChatDatabase, motivoChatNonRiapribile,
   type StatoChatEsistente,
@@ -58,7 +59,9 @@ export type DettaglioNonAperto =
   | 'tetto_giorno' | 'conteggio_fallito' | 'tetti_illeggibili' | 'nessun_numero' | 'segno_non_scritto'
   | 'tetto_riaperture' | 'numero_chat_non_disponibile' | 'qualita_illeggibile'
   /** Lead di un pool con `pool_per_numero` 0 o assente. */
-  | 'pool_spento';
+  | 'pool_spento'
+  /** Freno della qualita' (titolare 30/11/2026, lib/freno-database.ts): 4+ numeri LOW, fino a 4 giorni tutti HIGH. */
+  | 'freno_qualita' | 'freno_illeggibile';
 
 export type EsitoEnrollDatabase =
   | { tipo: 'rifiuto'; motivo: MotivoRifiutoDatabase; dettaglio: string; conversationId?: number }
@@ -73,6 +76,8 @@ export type ChatDelNumero =
 export type DepsDatabase = {
   nowMs: () => number;
   leggiSettings: () => Promise<SettingsDatabase>;
+  /** Stato del freno della qualita' (`app_settings.database_freno`). null = lettura fallita. */
+  freno: () => Promise<StatoFreno | null>;
   /** null = lettura fallita. */
   /**
    * `pool`: fra piu' chat della persona (nessuna del giro database) vince quella con il
@@ -142,6 +147,15 @@ export async function enrollDatabaseLead(
 
   const settings = await deps.leggiSettings();
   if (!settings.attivo) return nonAperto('spento');
+  // Freno della qualita' (titolare 30/11/2026): con 4+ numeri LOW si ferma OGNI apertura
+  // database, marketing e pool, finche' tutti i numeri non sono HIGH per 4 giorni di fila.
+  // "Non adesso" per tutti: il CRM ferma il giro e ripropone piu' tardi, senza contare la
+  // spinta sul lead. `freno.disattivato` = interruttore d'emergenza. Fallisce chiuso.
+  if (!settings.frenoDisattivato) {
+    const freno = await deps.freno();
+    if (freno === null) return nonAperto('freno_illeggibile');
+    if (freno.attivo) return nonAperto('freno_qualita', { frenoDal: freno.dal, frenoMotivo: freno.motivo });
+  }
   if (pool && settings.poolPerNumero <= 0) return nonAperto('pool_spento');
 
   const nowMs = deps.nowMs();
@@ -394,6 +408,7 @@ export function depsDatabase(supabase: Supa): DepsDatabase {
   return {
     nowMs: () => Date.now(),
     leggiSettings: () => leggiSettingsDatabase(supabase),
+    freno: () => leggiStatoFreno(supabase),
     chatDelNumero: async (phone, opzioni) => {
       try {
         // Lo stesso numero scritto in un altro modo (PO 11/11/2026: `+39 333...` contro
