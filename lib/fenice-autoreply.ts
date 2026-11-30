@@ -44,6 +44,7 @@ import type { LancioInfo } from './lancio-crm';
 import { mittenteDiConversazione } from './mittente';
 import { brochureContextNote, ingressoProfessioni, professioniContextNote, professioniVince, richiestaSchedaFuoriFunnel, schedaDaInviare, schedaSubito } from './professioni-nota';
 import { isSlugProfessione, PROVENIENZA_PROFESSIONI } from './professioni';
+import { notaAumentoPrezziPer } from './aumento-prezzi';
 import { blackFridayContextNote, blackFridayVince, funnelBlackFridayAttivo, haAperturaSbagliata, isMarkerBlackFriday, leggiSettingsBlackFriday, PROVENIENZA_BLACK_FRIDAY, EVENTO_BF_SU_APPUNTAMENTO, type SettingsBlackFriday } from './black-friday';
 import {
   EVENTO_OFFERTA_BF_EVERGREEN, leggiSettingsOffertaBfEvergreen, notaAppuntamentoConOfferta, offertaBfEvergreenAttiva,
@@ -1016,12 +1017,21 @@ export async function drainMarioReplies(
           level: 'warn',
         });
       }
+      // Link "prima dell'aumento dei prezzi" (titolare 30/11/2026, lib/aumento-prezzi.ts):
+      // Mario standard, niente offerta speciale e niente VSL del Black Friday. La nota entra
+      // solo nei rami evergreen (Professioni e generale), mai nel postino, nel lancio o nel
+      // Black Friday, che hanno il loro discorso.
+      const notaAumentoPrezzi = notaAumentoPrezziPer({
+        crmFunnel: crmFunnelRiga,
+        testiInbound: rows.filter((m) => m.direction === 'in').map((m) => m.body),
+      });
       // Offerta Black Friday ai lead evergreen (PO 10/11/2026, lib/offerta-bf-evergreen.ts):
       // fuori dal funnel BF, dal lancio, dagli studenti e dal postino, Mario presenta
       // l'offerta nel pitch e manda la VSL al posto dei conferenza-*. Mai a chi ha gia' un
-      // video conferenza in chat, mai su una call fissata prima (senza l'evento).
+      // video conferenza in chat, mai su una call fissata prima (senza l'evento). Mai ai
+      // lead dell'aumento prezzi (titolare 30/11/2026: niente offerta speciale).
       const altroFlussoEvergreen = postino || vinceBlackFriday || !!lancio.lancio_slug || lancioStandard
-        || eStudenteOfferta(lancio.lancio_info);
+        || eStudenteOfferta(lancio.lancio_info) || !!notaAumentoPrezzi;
       if (!altroFlussoEvergreen && !settingsOffertaEvergreen) {
         settingsOffertaEvergreen = await leggiSettingsOffertaBfEvergreen(supabase);
       }
@@ -1469,9 +1479,9 @@ export async function drainMarioReplies(
             : notaBlackFriday
             ? { contextNote: [notaBlackFriday, notaBrochure, notaSpostaBot].filter(Boolean).join('\n\n') }
             : notaProfessioni
-            ? { contextNote: [notaProfessioni, notaOffertaEvergreen, notaSpostaBot].filter(Boolean).join('\n\n') }
-            : notaPrimo || notaDatabase || notaBrochure || notaOffertaEvergreen || notaSpostaBot
-              ? { contextNote: [notaPrimo, notaDatabase, notaBrochure, notaOffertaEvergreen, notaSpostaBot].filter(Boolean).join('\n\n') }
+            ? { contextNote: [notaProfessioni, notaAumentoPrezzi, notaOffertaEvergreen, notaSpostaBot].filter(Boolean).join('\n\n') }
+            : notaPrimo || notaAumentoPrezzi || notaDatabase || notaBrochure || notaOffertaEvergreen || notaSpostaBot
+              ? { contextNote: [notaPrimo, notaAumentoPrezzi, notaDatabase, notaBrochure, notaOffertaEvergreen, notaSpostaBot].filter(Boolean).join('\n\n') }
               : {}, notaNome),
       });
 

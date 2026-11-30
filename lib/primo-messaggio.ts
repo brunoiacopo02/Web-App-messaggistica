@@ -1,6 +1,7 @@
 import { funnelDaPrimoMessaggio } from './persona';
 import { isMarkerBlackFriday, PROVENIENZA_BLACK_FRIDAY } from './black-friday';
 import { isMarkerProfessioni, riconosciProfessione, PROVENIENZA_PROFESSIONI, type SlugProfessione } from './professioni';
+import { isMarkerAumentoPrezzi, PROVENIENZA_AUMENTO_PREZZI } from './aumento-prezzi';
 
 /**
  * Chi ci scrive per primo sul numero Fenice arriva da tre porte, e le tre non devono
@@ -19,6 +20,8 @@ import { isMarkerProfessioni, riconosciProfessione, PROVENIENZA_PROFESSIONI, typ
  *    nome della professione → PROFESSIONI, Mario standard col corso scelto (lib/professioni.ts);
  *  - il funnel Black Friday (PO 06/11/2026): la frase dell'email "offerta Black Friday"
  *    → BLACK FRIDAY, Mario con la nota dell'offerta (lib/black-friday.ts), solo a funnel acceso;
+ *  - il link "prima dell'aumento dei prezzi" (titolare 30/11/2026) → AUMENTO PREZZI, Mario
+ *    standard con la nota sull'aumento (lib/aumento-prezzi.ts);
  *  - tutto il resto → INBOUND, Mario standard.
  *
  * La provenienza Telegram si legge dal PRIMO inbound della conversazione (chi riscrive
@@ -49,7 +52,7 @@ export const MARKER_LINK_SVILUPPATORE = /professione dello sviluppatore ai/i;
 /** `conversations.lancio_ingresso` di chi entra dal link (accanto a 'lista' e 'pulsante_webinar'). */
 export const LANCIO_INGRESSO_LINK_SVILUPPATORE = 'link_sviluppatore' as const;
 
-export type ProvenienzaLeadEntrante = 'TELEGRAM' | 'INBOUND' | typeof PROVENIENZA_LANCIO_WEBDEV | typeof PROVENIENZA_PROFESSIONI | typeof PROVENIENZA_BLACK_FRIDAY;
+export type ProvenienzaLeadEntrante = 'TELEGRAM' | 'INBOUND' | typeof PROVENIENZA_LANCIO_WEBDEV | typeof PROVENIENZA_PROFESSIONI | typeof PROVENIENZA_BLACK_FRIDAY | typeof PROVENIENZA_AUMENTO_PREZZI;
 
 export type EsitoPrimoMessaggio =
   | { tipo: 'telegram'; provenienza: 'TELEGRAM' }
@@ -57,7 +60,8 @@ export type EsitoPrimoMessaggio =
   | { tipo: 'lancio_pulsante'; provenienza: typeof PROVENIENZA_LANCIO_WEBDEV }
   | { tipo: 'lancio_link'; provenienza: typeof PROVENIENZA_LANCIO_WEBDEV }
   | { tipo: 'professioni'; provenienza: typeof PROVENIENZA_PROFESSIONI; professione: SlugProfessione | null }
-  | { tipo: 'black_friday'; provenienza: typeof PROVENIENZA_BLACK_FRIDAY };
+  | { tipo: 'black_friday'; provenienza: typeof PROVENIENZA_BLACK_FRIDAY }
+  | { tipo: 'aumento_prezzi'; provenienza: typeof PROVENIENZA_AUMENTO_PREZZI };
 
 export function isMarkerPulsanteWebinar(body: string | null | undefined): boolean {
   return MARKER_PULSANTE_WEBINAR.test(body ?? '');
@@ -115,6 +119,11 @@ export function classificaPrimoMessaggio(input: {
     : isMarkerProfessioni(input.primoInbound) ? input.primoInbound : null;
   if (frase) {
     return { tipo: 'professioni', provenienza: PROVENIENZA_PROFESSIONI, professione: riconosciProfessione(frase) };
+  }
+  // Link "prima dell'aumento dei prezzi" (titolare 30/11/2026): primo O corrente, come gli
+  // altri link, senza interruttore. Dopo i funnel con un flusso proprio: e' Mario standard.
+  if (isMarkerAumentoPrezzi(input.inboundCorrente) || isMarkerAumentoPrezzi(input.primoInbound)) {
+    return { tipo: 'aumento_prezzi', provenienza: PROVENIENZA_AUMENTO_PREZZI };
   }
   // OR e non solo il primo: un Telegram scritto ORA (dopo un primo messaggio diverso)
   // deve restare TELEGRAM tanto quanto un Telegram scritto all'apertura — altrimenti
