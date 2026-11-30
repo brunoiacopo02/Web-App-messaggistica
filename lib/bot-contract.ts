@@ -214,6 +214,11 @@ export function parseIntakePayload(
   const companyId = typeof o.companyId === 'string' ? o.companyId : '';
   if (companyId !== 'fenice') return { ok: false, reason: 'forbidden' };
   if (!leadId || !phone) return { ok: false, reason: 'bad_request' };
+  // v1.19 (revisione 30/11/2026): un `pool` scritto male su un lead di database si rifiuta,
+  // non si lavora come database del marketing (consumerebbe i tetti sbagliati).
+  if (o.database === true && o.pool !== undefined && o.pool !== null && !parsePoolIntake(o.pool)) {
+    return { ok: false, reason: 'pool_non_valido' };
+  }
   return {
     ok: true,
     value: {

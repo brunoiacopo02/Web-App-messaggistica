@@ -21,6 +21,10 @@
  * giorni del mese x numeri x quota. Quando entra un numero (lo 0042), si cambia
  * l'impostazione, si rilancia questo script e poi la prenotazione: prende solo la differenza.
  *
+ * ORDINE DI RILASCIO (revisione 30/11/2026): deploy del bot v1.19 VERIFICATO, poi le
+ * impostazioni `pool_per_numero`/`pool_numeri`/`pool_varianti`, poi questo file (vale 24 ore
+ * per la prenotazione), poi la prenotazione nel CRM, e solo per ultimo `pool_al_bot` nel CRM.
+ *
  * `--da` e `--a` sono giorni di Roma, estremi compresi. Mensile: a gennaio si rilancia con
  * un altro periodo e un altro file.
  */

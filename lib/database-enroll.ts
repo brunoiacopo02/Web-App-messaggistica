@@ -74,7 +74,11 @@ export type DepsDatabase = {
   nowMs: () => number;
   leggiSettings: () => Promise<SettingsDatabase>;
   /** null = lettura fallita. */
-  chatDelNumero: (phone: string) => Promise<ChatDelNumero | null>;
+  /**
+   * `pool`: fra piu' chat della persona (nessuna del giro database) vince quella con il
+   * messaggio in arrivo piu' recente, cioe' quella in cui la persona ci ha risposto.
+   */
+  chatDelNumero: (phone: string, opzioni?: { pool?: boolean }) => Promise<ChatDelNumero | null>;
   /** Stato della chat esistente per decidere la riapertura. null = lettura fallita. */
   statoChat: (conversationId: number) => Promise<StatoChatEsistente | null>;
   /** Aperture database del MARKETING di oggi su chat riaperte (il pool escluso). null = conteggio fallito. */
@@ -152,11 +156,15 @@ export async function enrollDatabaseLead(
   // rifiuto definitivo). Con l'opzione, una chat FERMA da quei giorni si riapre: e' la
   // strada principale per i lead di database di pochi mesi fa (PO 11/11/2026), quasi
   // tutti gia' scritti dal bot. Un solo messaggio anche qui: l'apertura database e basta.
-  const chat = await deps.chatDelNumero(args.phone);
+  const chat = await deps.chatDelNumero(args.phone, pool ? { pool: true } : undefined);
   if (chat === null) return nonAperto('lettura_chat_fallita');
   let riapri: { conversationId: number; numero: string | null; stato: StatoChatEsistente } | null = null;
   // `riapri_tutti` (PO 12/11/2026): vedi SettingsDatabase.
-  const tutti = settings.riapriTutti;
+  // Pool (revisione 30/11/2026): MAI `riapri_tutti`. Si apre solo dal numero della chat,
+  // dove la persona ci ha gia' risposto; se oggi non puo' aprire, "non adesso" solo per
+  // questo lead, e `wa_number` non cambia mai. Pausa, chat di un GDO, lancio e scarto del
+  // bot restano un rifiuto.
+  const tutti = settings.riapriTutti && !pool;
   // Pool (PO 30/11/2026): sono persone che avevano GIA' risposto al bot. Senza una chat
   // trovata non si apre a freddo una chat nuova: e' lo schema che abbassa la qualita'.
   if (pool && !chat.esiste) {
@@ -386,7 +394,7 @@ export function depsDatabase(supabase: Supa): DepsDatabase {
   return {
     nowMs: () => Date.now(),
     leggiSettings: () => leggiSettingsDatabase(supabase),
-    chatDelNumero: async (phone) => {
+    chatDelNumero: async (phone, opzioni) => {
       try {
         // Lo stesso numero scritto in un altro modo (PO 11/11/2026: `+39 333...` contro
         // `333...`): si cercano tutte le schede con le stesse ultime 10 cifre, e basta una
@@ -404,7 +412,16 @@ export function depsDatabase(supabase: Supa): DepsDatabase {
         const lista = (convs ?? []) as { id: number; crm_lead_id?: string | null; crm_funnel?: string | null }[];
         if (lista.length === 0) return { esiste: false };
         // Prima la chat del giro database (e' quella che rende riconoscibile il ritento).
-        const c = lista.find((x) => isChatDatabase(x.crm_funnel)) ?? lista[0];
+        let c = lista.find((x) => isChatDatabase(x.crm_funnel)) ?? lista[0];
+        // Pool: la chat in cui la persona ci ha scritto per ultima.
+        if (opzioni?.pool && !isChatDatabase(c.crm_funnel) && lista.length > 1) {
+          const { data: ultimo, error: e3 } = await supabase.from('messages').select('conversation_id')
+            .in('conversation_id', lista.map((x) => x.id)).eq('direction', 'in')
+            .order('created_at', { ascending: false }).limit(1);
+          if (e3) return null;
+          const id = ((ultimo ?? []) as { conversation_id: number }[])[0]?.conversation_id;
+          c = lista.find((x) => x.id === id) ?? c;
+        }
         return { esiste: true, conversationId: c.id, crmLeadId: c.crm_lead_id ?? null, crmFunnel: c.crm_funnel ?? null };
       } catch {
         return null;
