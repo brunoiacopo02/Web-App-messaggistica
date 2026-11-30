@@ -4449,6 +4449,48 @@ describe('drainMarioReplies — funnel Black Friday (PO 06/11/2026)', () => {
     expect(calls.events.some((e: { type: string }) => e.type === 'unknown_fenice_link')).toBe(false);
   }, 20_000);
 
+  describe('proroga dei soli lead BF fino al 5/12 (titolare 30/11/2026)', () => {
+    const conProroga = async () => {
+      const bf = await import('./black-friday');
+      const s = bf.scadenzaLeadBf({ base: bf.parseScadenza('2026-11-30T23:59:59+01:00'), proroga: bf.parseScadenza('2026-12-05T23:59:59+01:00') });
+      vi.mocked(bf.leggiSettingsBlackFriday).mockResolvedValue({ ...s, posti: 30 });
+    };
+    beforeEach(() => { vi.stubEnv('BLACK_FRIDAY_FUNNEL', ''); });
+    afterEach(async () => {
+      vi.useRealTimers();
+      const bf = await import('./black-friday');
+      vi.mocked(bf.leggiSettingsBlackFriday).mockResolvedValue({ scadenza: null, posti: null });
+    });
+
+    it('lead BF il 1/12: offerta, VSL BF e «ancora in tempo questa settimana»', async () => {
+      await conProroga();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-01T15:00:00+01:00'));
+      vi.mocked(generateMarioReply).mockResolvedValueOnce({ visibleReply: 'Ciao', appointmentFixed: false, passToHuman: false, videoWatched: false });
+      const { supabase } = makeDrainSupabase(riga({ crm_funnel: 'BLACK FRIDAY' }), [FRASE]);
+      await drainMarioReplies(supabase, 90, '+391234567890', () => 0, 0);
+      const nota = notaDelTurno();
+      expect(nota).toContain('CONTESTO FUNNEL BLACK FRIDAY');
+      expect(nota).toContain('ANCORA IN TEMPO');
+      expect(nota).toContain('sabato 5 dicembre');
+      expect(nota).toContain(VSL);
+      expect(nota).not.toContain('OFFERTA BLACK FRIDAY FINITA');
+    }, 20_000);
+
+    it('lead BF il 6/12: niente offerta né VSL, nota «scaduta il sabato 5 dicembre»', async () => {
+      await conProroga();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-06T10:00:00+01:00'));
+      vi.mocked(generateMarioReply).mockResolvedValueOnce({ visibleReply: 'Ciao', appointmentFixed: false, passToHuman: false, videoWatched: false });
+      const { supabase } = makeDrainSupabase(riga({ crm_funnel: 'BLACK FRIDAY' }), [FRASE]);
+      await drainMarioReplies(supabase, 90, '+391234567890', () => 0, 0);
+      const nota = notaDelTurno();
+      expect(nota).not.toContain('CONTESTO FUNNEL BLACK FRIDAY');
+      expect(nota).not.toContain(VSL);
+      expect(nota).toContain('scaduta il sabato 5 dicembre');
+    }, 20_000);
+  });
+
   it('chat esistente (lancio chiuso + agenda GDO vecchia + corso Professioni) che scrive la frase: vince il Black Friday', async () => {
     vi.mocked(generateMarioReply).mockResolvedValueOnce({
       visibleReply: "Si, il Black Friday e' attivo", appointmentFixed: false, passToHuman: false, videoWatched: false,
@@ -4548,7 +4590,11 @@ describe('drainMarioReplies — offerta Black Friday ai lead evergreen (PO 10/11
     risposta();
     const { supabase } = makeDrainSupabase(riga(), [APERTURA, RISPOSTA]);
     await drainMarioReplies(supabase, 91, '+391234567890', () => 0, 0);
-    expect(notaDelTurno()).not.toContain('BLACK FRIDAY');
+    // Titolare 30/11/2026: niente offerta ne' VSL, solo la nota «scaduta il 30 novembre».
+    expect(notaDelTurno()).not.toContain('OFFERTA BLACK FRIDAY ATTIVA');
+    expect(notaDelTurno()).not.toContain('vsl-offerta');
+    expect(notaDelTurno()).toContain("OFFERTA BLACK FRIDAY FINITA");
+    expect(notaDelTurno()).toContain("e' scaduta il 30 novembre");
   }, 20_000);
 
   it('ha gia\' ricevuto un video conferenza: niente offerta, niente secondo video', async () => {
@@ -4699,7 +4745,10 @@ describe('drainMarioReplies — lead di database ricontattato (PO 10/11/2026)', 
 
     const nota = opzioniDelTurno().contextNote ?? '';
     expect(nota).not.toContain('OFFERTA BLACK FRIDAY ATTIVA');
-    expect(nota).toContain('non inventarli');
+    // Titolare 30/11/2026: dopo il 30/11 l'offerta nominata e' scaduta e Marta lo dice.
+    expect(nota).toContain('ORA SCADUTA');
+    expect(nota).not.toContain('glieli spiega il consulente');
+    expect(nota).not.toContain('vsl-offerta');
   }, 20_000);
 
   it('una chat NON database non cambia: "Non mi interessa" lo legge il modello, nessuna nota database', async () => {

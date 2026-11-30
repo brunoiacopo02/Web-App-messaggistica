@@ -128,12 +128,62 @@ export function parsePosti(raw: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-export type SettingsBlackFriday = { scadenza: ScadenzaBlackFriday | null; posti: number | null };
+export type SettingsBlackFriday = {
+  scadenza: ScadenzaBlackFriday | null;
+  posti: number | null;
+  /**
+   * Solo per i lead Black Friday (`leggiSettingsBlackFriday`): la scadenza per tutti
+   * (`black_friday_scadenza`) quando c'e' una proroga piu' lunga. Allora `scadenza` e'
+   * la proroga, e la nota del funnel dice che sono ancora in tempo.
+   */
+  scadenzaPerTutti?: ScadenzaBlackFriday | null;
+};
 
+/**
+ * Proroga per i soli lead Black Friday (titolare 30/11/2026): l'offerta finisce per tutti
+ * a `black_friday_scadenza` (30/11), ma chi e' arrivato dal Black Friday (funnel o frase
+ * del link) e' ancora in tempo fino a `black_friday_proroga_lead_bf` (sabato 5/12, 23:59
+ * Roma). L'evergreen e i database leggono solo `black_friday_scadenza` e non la vedono.
+ * Chiave assente o illeggibile = nessuna proroga.
+ */
+export const SETTING_PROROGA_LEAD_BF = 'black_friday_proroga_lead_bf' as const;
+
+/** Puro: la scadenza che vale per un lead BF. La proroga conta solo se e' piu' avanti. */
+export function scadenzaLeadBf(i: { base: ScadenzaBlackFriday | null; proroga: ScadenzaBlackFriday | null }): {
+  scadenza: ScadenzaBlackFriday | null; scadenzaPerTutti: ScadenzaBlackFriday | null;
+} {
+  const baseMs = i.base?.atMs ?? FINE_BLACK_FRIDAY_DEFAULT_MS;
+  if (i.proroga && i.proroga.atMs > baseMs) {
+    return { scadenza: i.proroga, scadenzaPerTutti: i.base ?? { atMs: FINE_BLACK_FRIDAY_DEFAULT_MS, etichetta: etichettaGiorno(FINE_BLACK_FRIDAY_DEFAULT_MS) } };
+  }
+  return { scadenza: i.base, scadenzaPerTutti: null };
+}
+
+/** Le impostazioni del funnel BF, proroga dei lead BF compresa: SOLO per i lead BF. */
 export async function leggiSettingsBlackFriday(supabase: Supa): Promise<SettingsBlackFriday> {
-  const { data } = await supabase.from('app_settings').select('key, value').in('key', [SETTING_SCADENZA, SETTING_POSTI]);
+  const { data } = await supabase.from('app_settings').select('key, value').in('key', [SETTING_SCADENZA, SETTING_POSTI, SETTING_PROROGA_LEAD_BF]);
   const byKey = new Map(((data ?? []) as { key: string; value: unknown }[]).map((r) => [r.key, r.value]));
-  return { scadenza: parseScadenza(byKey.get(SETTING_SCADENZA)), posti: parsePosti(byKey.get(SETTING_POSTI)) };
+  const { scadenza, scadenzaPerTutti } = scadenzaLeadBf({
+    base: parseScadenza(byKey.get(SETTING_SCADENZA)),
+    proroga: parseScadenza(byKey.get(SETTING_PROROGA_LEAD_BF)),
+  });
+  return { scadenza, posti: parsePosti(byKey.get(SETTING_POSTI)), scadenzaPerTutti };
+}
+
+/** Fino a quando i lead che non sono del Black Friday hanno la nota «offerta scaduta». */
+export const FINE_NOTA_BF_SCADUTO_MS = Date.parse('2027-01-31T23:59:59+01:00');
+
+/**
+ * Dopo la fine dell'offerta (titolare 30/11/2026): il bot non ne parla mai e, se il lead
+ * chiede se c'e' ancora, risponde che e' scaduta. `fineMs`/`giorno`: per tutti la fine del
+ * 30/11 ("30 novembre"); per un lead BF la fine della sua proroga. Prima della fine o dopo
+ * gennaio: null.
+ */
+export function notaBlackFridayScaduto(i: { nowMs: number; fineMs?: number; giorno?: string }): string | null {
+  const fine = i.fineMs ?? FINE_BLACK_FRIDAY_DEFAULT_MS;
+  if (i.nowMs <= fine || i.nowMs > FINE_NOTA_BF_SCADUTO_MS) return null;
+  const giorno = i.giorno ?? '30 novembre';
+  return `OFFERTA BLACK FRIDAY FINITA: l'offerta Black Friday sui nostri percorsi e' scaduta il ${giorno} e per questo lead non vale. Non nominarla mai di tua iniziativa. Se ti chiede se c'e' ancora (o dei prezzi, sconti o regali del Black Friday), rispondigli che non c'e' piu': e' scaduta il ${giorno}. Niente prezzi del Black Friday, niente proroghe o eccezioni, niente video dell'offerta: prosegui col flusso del manuale, con la quota e il video di sempre.`;
 }
 
 /**
@@ -231,6 +281,8 @@ export function blackFridayContextNote(i: {
   scadenza: ScadenzaBlackFriday | null;
   posti: number | null;
   nowMs: number;
+  /** La fine per tutti, quando questo lead BF ha una proroga (`leggiSettingsBlackFriday`). */
+  scadenzaPerTutti?: ScadenzaBlackFriday | null;
   /** 'inserzione' = lead delle inserzioni Black Friday: il primo messaggio l'abbiamo mandato noi. */
   ingresso?: 'link' | 'inserzione';
   /** Un nostro template in chat ha parlato d'altro (10 ore, Telegram...): Mario si scusa. */
@@ -249,6 +301,10 @@ export function blackFridayContextNote(i: {
       : "CONTESTO FUNNEL BLACK FRIDAY: questo lead ci ha scritto per primo dal link dell'email del Black Friday e vuole sapere com'e' l'offerta.",
     ...righeFattiOffertaBlackFriday({ posti: i.posti, scadenza }),
   ];
+  // Proroga dei lead BF (titolare 30/11/2026): finita per tutti, per lui ancora no.
+  if (scadenza && i.scadenzaPerTutti && i.nowMs > i.scadenzaPerTutti.atMs) {
+    righe.push(`ANCORA IN TEMPO: l'offerta Black Friday per tutti e' finita ${i.scadenzaPerTutti.etichetta}, ma chi e' arrivato dal Black Friday, come questo lead, e' ancora in tempo questa settimana, fino a ${scadenza.etichetta} compreso, perche' sono rimasti dei posti. Puoi dirglielo cosi', anche come leva per fissare la call in questi giorni. Non dire quanti posti restano: non lo sai.`);
+  }
   const call = i.callGiaFissata ?? null;
   if (i.posti || scadenza) {
     if (call) righe.push(`URGENZA VERA: per questo lead ${[i.posti ? 'i posti limitati' : null, scadenza ? 'la scadenza' : null].filter(Boolean).join(' e ')} sono fatti veri: puoi usarli per dirgli che conviene non saltare la call che ha gia' fissato, perche' e' li' che blocca il posto con le condizioni del Black Friday. Restano vietati il senso di colpa e qualunque fatto che non sia scritto qui.`);
