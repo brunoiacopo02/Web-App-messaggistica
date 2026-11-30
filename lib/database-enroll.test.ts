@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { enrollDatabaseLead, chiaveTelefono, depsDatabase, type DepsDatabase, type ChatDelNumero } from './database-enroll';
-import { parseSettingsDatabase, scegliVariante, motivoChatNonRiapribile, FUNNEL_CHAT_DATABASE, EVENTO_DATABASE_APERTURA, type VarianteDatabase, type StatoChatEsistente, quotaPoolSulNumero, ePool3nr, testoApertura3nr, varianteDaTemplateSid, tuttiISidDatabase, databaseContextNote } from './database-bot';
+import { parseSettingsDatabase, scegliVariante, motivoChatNonRiapribile, FUNNEL_CHAT_DATABASE, EVENTO_DATABASE_APERTURA, type VarianteDatabase, type StatoChatEsistente, quotaPoolSulNumero, ePool3nr, testoApertura3nr, varianteDaTemplateSid, tuttiISidDatabase, databaseContextNote, scegliVariante3nr, testoApertura3nrDomanda } from './database-bot';
 import { parseTettiNumeri, type StatoQualitaLetto } from './tetti-numeri';
 import { giornoRoma } from './qualita-numeri';
 import type { StatoFreno } from './freno-database';
@@ -989,5 +989,69 @@ describe("pool 3NR: quota composta e apertura dedicata (titolare 30/11/2026)", (
     expect(varianteDaTemplateSid(SID3)).toBe('3nr');
     expect(tuttiISidDatabase()).toContain(SID3);
     expect(databaseContextNote({ variante: '3nr', offertaBfNelPrompt: false })).toMatch(/APPUNTAMENTO MANCATO/);
+  });
+});
+
+describe("pool 3NR: test A/B con l'apertura a domanda aperta e nota per Marta (titolare 30/11/2026)", () => {
+  const VECCHIA = { esiste: true as const, conversationId: 900, crmLeadId: 'lead-vecchio', crmFunnel: 'CORSO 10 ORE' };
+  const ACCESO = {
+    attivo: true, giorni_fermo: 7, riapri_tutti: true, tetto_giorno: 50, tetto_numero: 11, pool_per_numero: 5,
+    pool_quote: { DB_2026_09: 3, DB_3NR_2026_10: 2 }, pool_3nr_attivo: true,
+  };
+  const TRE = { ...ARGS, pool: 'DB_3NR_2026_10' };
+  const SID3 = 'HX3nr';
+  const SIDQ = 'HX3nrDomanda';
+  const TUTTI = [ELIXIR, N8061, N0047, P];
+  beforeEach(() => {
+    vi.stubEnv('DATABASE_OPENING_SID_3NR', SID3);
+    vi.stubEnv('DATABASE_OPENING_SID_3NR_DOMANDA', SIDQ);
+  });
+
+  it("scelta stabile per chat, meta' e meta'; senza domanda pronta sempre 3nr", () => {
+    expect(scegliVariante3nr(900, true)).toBe('3nr');
+    expect(scegliVariante3nr(901, true)).toBe('3nr_domanda');
+    expect(scegliVariante3nr(901, false)).toBe('3nr');
+  });
+
+  it("domanda approvata su tutti i numeri: le chat dispari la ricevono, col suo SID e testo, e l'evento lo registra", async () => {
+    const { deps, chiamate, eventi } = mondo({ chat: { ...VECCHIA, conversationId: 901 }, settings: ACCESO });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'aperto', variante: '3nr_domanda' });
+    expect(chiamate.invia[0]).toMatchObject({ sid: SIDQ, etichetta: 'Apertura database 3nr_domanda' });
+    expect(chiamate.invia[0].testo).toBe(testoApertura3nrDomanda('Giulia'));
+    expect(eventi.find((e) => e.type === EVENTO_DATABASE_APERTURA)?.payload).toMatchObject({ variante: '3nr_domanda', sid: SIDQ });
+    const pari = mondo({ chat: VECCHIA, settings: ACCESO });
+    expect(await enroll(pari.deps, TRE)).toMatchObject({ tipo: 'aperto', variante: '3nr' });
+    expect(pari.chiamate.invia[0]).toMatchObject({ sid: SID3 });
+  });
+
+  it("domanda non approvata anche su un solo numero del pool: parte solo la v1", async () => {
+    const approvati = Object.fromEntries(TUTTI.map((n) => [n, n === ELIXIR ? [SID3] : [SID3, SIDQ]]));
+    const { deps, chiamate } = mondo({ chat: { ...VECCHIA, conversationId: 901 }, settings: ACCESO, approvati });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'aperto', variante: '3nr' });
+    expect(chiamate.invia[0]).toMatchObject({ sid: SID3 });
+  });
+
+  it("senza env della domanda: solo la v1", async () => {
+    vi.stubEnv('DATABASE_OPENING_SID_3NR_DOMANDA', '');
+    const { deps } = mondo({ chat: { ...VECCHIA, conversationId: 901 }, settings: ACCESO });
+    expect(await enroll(deps, TRE)).toMatchObject({ tipo: 'aperto', variante: '3nr' });
+  });
+
+  it("la domanda si riconosce dal SID (nota e congedo) ed e' nello sblocco MARKETING", () => {
+    expect(varianteDaTemplateSid(SIDQ)).toBe('3nr_domanda');
+    expect(tuttiISidDatabase()).toEqual(expect.arrayContaining([SID3, SIDQ]));
+  });
+
+  it("nota per Marta: riprende la conversazione e la qualifica anche dopo un pulsante, stavolta ci teniamo, mai colpe", () => {
+    for (const variante of ['3nr', '3nr_domanda'] as const) {
+      const nota = databaseContextNote({ variante, offertaBfNelPrompt: false });
+      expect(nota).toMatch(/RIPRENDI LA CONVERSAZIONE PRIMA DI FISSARE/);
+      expect(nota).toMatch(/qualifica breve come da manuale/);
+      expect(nota).toMatch(/stavolta ci teniamo che si svolga/);
+      expect(nota).toMatch(/MAI colpevolizzarla/);
+      expect(nota).toMatch(/mai \"se ti va\"/);
+    }
+    expect(databaseContextNote({ variante: '3nr', offertaBfNelPrompt: false })).toMatch(/Fissiamone uno nuovo.*NON fissare subito/);
+    expect(databaseContextNote({ variante: '3nr_domanda', offertaBfNelPrompt: false })).toMatch(/parti dalla sua risposta/);
   });
 });

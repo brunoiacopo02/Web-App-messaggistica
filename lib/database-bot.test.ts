@@ -103,7 +103,7 @@ describe('SID e variante della chat', () => {
   it("i nomi delle env: uno per variante, piu' l'apertura dedicata dei pool 3NR", () => {
     expect(ENV_KEYS_DATABASE).toEqual([
       'DATABASE_OPENING_SID_BF', 'DATABASE_OPENING_SID_A', 'DATABASE_OPENING_SID_B',
-      'DATABASE_OPENING_SID_C', 'DATABASE_OPENING_SID_D', 'DATABASE_OPENING_SID_3NR',
+      'DATABASE_OPENING_SID_C', 'DATABASE_OPENING_SID_D', 'DATABASE_OPENING_SID_3NR', 'DATABASE_OPENING_SID_3NR_DOMANDA',
     ]);
   });
 

@@ -42,7 +42,8 @@ import {
   type StatoChatEsistente,
   numeriDelGiro, parseSettingsDatabase, scegliVariante, sidDatabaseDaEnv, testoAperturaDatabase, variantiInRotazione,
   type SettingsDatabase, type VarianteDatabase,
-  ePool3nr, poolAcceso, quotaPoolSulNumero, sidDatabase3nrDaEnv, VARIANTE_3NR, type VarianteApertura,
+  ePool3nr, poolAcceso, quotaPoolSulNumero, sidDatabase3nrDaEnv, type VarianteApertura,
+  scegliVariante3nr, sidDatabase3nrDomandaDaEnv, sidVariante3nr,
 } from './database-bot';
 
 type Supa = ReturnType<typeof getSupabaseAdmin>;
@@ -327,6 +328,11 @@ export async function enrollDatabaseLead(
   let scelto: { numero: string; spedibili: VarianteDatabase[] } | null = null;
   // Pool 3NR: l'approvazione l'ha gia' guardata il giro dei numeri: vince il meno carico.
   if (tre && candidati.length > 0) scelto = { numero: candidati[0].numero, spedibili: [] };
+  // Test A/B 3NR (titolare 30/11/2026): la domanda aperta entra solo se approvata su TUTTI
+  // i numeri del pool (quindi su tutti gli account), cosi' le due meta' sono confrontabili.
+  const sidDomanda = tre ? sidDatabase3nrDomandaDaEnv() : null;
+  const domandaPronta = !!sidDomanda && !!scelto && giroCompleto.length > 0
+    && (await Promise.all(giroCompleto.map((n) => deps.approvato(sidDomanda, n).catch(() => false)))).every(Boolean);
   for (const c of tre ? [] : candidati) {
     const esiti = await Promise.all(variantiAmmesse.map(async (v) =>
       (await deps.approvato(sidPerVariante[v] as string, c.numero).catch(() => false)) ? v : null));
@@ -354,8 +360,9 @@ export async function enrollDatabaseLead(
     return { tipo: 'rifiuto', motivo: 'database_chat_esistente', dettaglio: 'chat_nata_nel_frattempo', conversationId };
   }
 
-  const variante: VarianteApertura = tre ? VARIANTE_3NR : scegliVariante(conversationId, scelto.spedibili) as VarianteDatabase;
-  const sid = tre ? sid3nr as string : sidPerVariante[variante as VarianteDatabase] as string;
+  const variante3nr = tre ? scegliVariante3nr(conversationId, domandaPronta) : null;
+  const variante: VarianteApertura = variante3nr ?? scegliVariante(conversationId, scelto.spedibili) as VarianteDatabase;
+  const sid = variante3nr ? (sidVariante3nr(variante3nr) ?? sid3nr) as string : sidPerVariante[variante as VarianteDatabase] as string;
   const nome = templateName(args.firstName);
   // Prima dell'invio: cosi' l'apertura cade DENTRO la cronologia che Marta rilegge.
   const arruolatoAt = new Date(deps.nowMs()).toISOString();
