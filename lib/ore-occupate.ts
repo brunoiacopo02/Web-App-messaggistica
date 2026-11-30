@@ -117,13 +117,16 @@ export function oreDaProporre(conta: ContaOre, ore: readonly number[]): number[]
 const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
 
 /** La riga di un giorno: due ore per fascia, poi le ore già piene. */
-export function rigaGiorno(day: BookingDay, conta: ContaOre, soglia: number): string {
-  const fasce = FASCE.map((f) => {
+export function rigaGiorno(day: BookingDay, conta: ContaOre, soglia: number, soloMattina = false): string {
+  // Giorni solo mattina (24 e 31/12, giorni-chiusi.ts): si propone solo la mattina.
+  const inGioco = soloMattina ? FASCE.filter((f) => f.nome === 'la mattina') : FASCE;
+  const fasce = inGioco.map((f) => {
     const [a, b] = oreDaProporre(conta, f.ore);
     return `${f.nome} ${hh(a)} o ${hh(b)}`;
   }).join(', ');
-  const piene = oreAffollate(conta, soglia);
-  return `- ${day.label}: ${fasce}.${piene.length > 0 ? ` Già piene: ${piene.map(hh).join(', ')}.` : ''}`;
+  const ammesse = new Set(inGioco.flatMap((f) => f.ore));
+  const piene = oreAffollate(conta, soglia).filter((h) => ammesse.has(h));
+  return `- ${day.label}${soloMattina ? ' (solo la mattina)' : ''}: ${fasce}.${piene.length > 0 ? ` Già piene: ${piene.map(hh).join(', ')}.` : ''}`;
 }
 
 /**
@@ -131,9 +134,15 @@ export function rigaGiorno(day: BookingDay, conta: ContaOre, soglia: number): st
  * Cambia solo COME Mario propone l'ora: giorni, fasce, le 9, le ore piene del form e
  * l'ora scelta dal lead restano com'erano.
  */
-export function bloccoOreDistribuite(days: readonly BookingDay[], dati: OreOccupate | null | undefined): string | null {
+export function bloccoOreDistribuite(
+  days: readonly BookingDay[],
+  dati: OreOccupate | null | undefined,
+  soloMattina: readonly string[] = [],
+): string | null {
   if (!dati) return null;
-  const righe = days.filter((d) => dati.giorni[d.date]).map((d) => rigaGiorno(d, dati.giorni[d.date], dati.soglia));
+  const righe = days
+    .filter((d) => dati.giorni[d.date])
+    .map((d) => rigaGiorno(d, dati.giorni[d.date], dati.soglia, soloMattina.includes(d.date)));
   if (righe.length === 0) return null;
   return [
     'ORE DA PROPORRE (per non ammassare le call nella stessa ora: contano tutte le call già fissate, anche quelle dei colleghi):',

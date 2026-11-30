@@ -23,6 +23,7 @@ import { buildAttesaRiscrittoNote, buildScriveDopoLaCallNote, motivoScartoAppunt
 import { computeBookingDays, giorniDelLinkForm } from './booking-slots';
 import { paroleDellaRichiesta } from './contatti-umani';
 import { bookingBlackout } from './booking-blackout';
+import { aggiornaGiorniChiusi } from './giorni-chiusi';
 import type { BotOutcome } from './bot-contract';
 import { OPENING_ENV_KEYS, NOME_RISPOSTE_IA, notaNomeMarta } from './persona';
 import { confermaVideoVisto } from './video-visto';
@@ -524,6 +525,9 @@ export async function drainMarioReplies(
   delayMs: () => number = marioDelayMs,
   distaccoSchedaMs: number = DISTACCO_SCHEDA_MS,
 ): Promise<void> {
+  // Festivi e mezze giornate da `app_settings.giorni_chiusi` (titolare 30/11/2026): letti
+  // qui una volta al minuto, li usano in modo sincrono prompt e guardie di questo turno.
+  await aggiornaGiorniChiusi(supabase);
   // Lock: claim del turno. Se un'altra esecuzione sta già rispondendo, esci:
   // quel drain ricontrolla i messaggi e gestirà anche questo inbound.
   // Il lucchetto vive su ai_lock_at: ai_status resta lo stato di prodotto, così una

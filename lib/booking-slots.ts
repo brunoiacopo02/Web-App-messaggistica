@@ -1,10 +1,14 @@
 import { romeHour, romeOffset } from './rome-time';
 import { bookingBlackout, isBookableDate, type BlackoutRange } from './booking-blackout';
 import { bloccoOreDistribuite, type OreOccupate } from './ore-occupate';
+import {
+  giorniChiusiCorrenti, isGiornoChiuso, isSoloMattina, ULTIMA_ORA_MATTINA, type GiorniChiusi,
+} from './giorni-chiusi';
 
 // Calcolo degli unici due giorni in cui Mario può fissare l'appuntamento:
-// "il giorno dopo" e "il giorno dopo ancora", saltando SEMPRE la domenica e i
-// giorni in cui Fenice è chiusa (vedi booking-blackout.ts).
+// "il giorno dopo" e "il giorno dopo ancora", saltando SEMPRE la domenica, i
+// giorni in cui Fenice è chiusa (vedi booking-blackout.ts) e i festivi
+// (`app_settings.giorni_chiusi`, vedi giorni-chiusi.ts).
 
 const WD_EN_TO_NUM: Record<string, number> = {
   Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
@@ -67,7 +71,7 @@ const ePieno = (iso: string, pieni?: GiorniPieni): boolean =>
  * Se entro `MAX_SEARCH_DAYS` non trova niente, ignora le chiusure e torna al calcolo
  * semplice: meglio un bot che fissa nel giorno sbagliato che un bot che non fissa più.
  */
-function nextBookable(v: Ymd, ranges: BlackoutRange[], pieni?: GiorniPieni): Step {
+function nextBookable(v: Ymd, ranges: BlackoutRange[], pieni?: GiorniPieni, gc?: GiorniChiusi): Step {
   let chiusuraScavalcata: Ymd | null = null;
   let candidate = addDays(v, 1);
   for (let i = 0; i < MAX_SEARCH_DAYS; i++) {
@@ -76,7 +80,10 @@ function nextBookable(v: Ymd, ranges: BlackoutRange[], pieni?: GiorniPieni): Ste
     // Al completo: si salta, ma non finisce in `chiusuraScavalcata`. Al lead non si
     // dice che siamo chiusi quando l'agenda di quel giorno è solo piena.
     const pieno = ePieno(iso, pieni);
-    if (candidate.wd !== 0 && !chiuso && !pieno) return { day: candidate, chiusuraScavalcata };
+    // Festivo (titolare 30/11/2026): si salta come la domenica. Non è la chiusura di
+    // ferragosto e non ne prende le frasi: il blocco del prompt lo dice a parte.
+    const festivo = gc ? isGiornoChiuso(iso, gc) : false;
+    if (candidate.wd !== 0 && !chiuso && !pieno && !festivo) return { day: candidate, chiusuraScavalcata };
     if (chiuso) chiusuraScavalcata = candidate;
     candidate = addDays(candidate, 1);
   }
@@ -94,6 +101,10 @@ export type BookingDays = {
   chiusuraPrimaDiDay1: BookingDay | null;
   /** Ultimo giorno chiuso scavalcato TRA day1 e day2: la chiusura arriva subito dopo day1. */
   chiusuraDopoDay1: BookingDay | null;
+  /** Festivi (`giorni_chiusi.chiusi`) fra domani e day2 compresi: saltati come le domeniche. */
+  festiviScavalcati: BookingDay[];
+  /** Quali fra day1 e day2 sono «solo mattina» (date ISO). */
+  soloMattina: string[];
 };
 
 const toBookingDay = (v: Ymd): BookingDay => ({ label: labelIt(v), date: isoDate(v) });
@@ -115,7 +126,12 @@ export function domenicaComeSabato(env: string | undefined = process.env.BOOKING
 }
 
 /** I due (e soli due) giorni prenotabili a partire da `now`: niente domeniche, niente giorni chiusi. */
-export function computeBookingDays(now: Date, ranges?: BlackoutRange[], pieni?: GiorniPieni): BookingDays {
+export function computeBookingDays(
+  now: Date,
+  ranges?: BlackoutRange[],
+  pieni?: GiorniPieni,
+  gc: GiorniChiusi = giorniChiusiCorrenti(),
+): BookingDays {
   const chiusure = ranges ?? bookingBlackout(process.env.BOOKING_BLACKOUT);
   // Dalle 20:00 (ora di Roma) si ragiona come se fosse già domani, perché così fa il
   // form JotForm (Bruno, 28/10/2026): alle 21:12 di lunedì il form non offre più martedì
@@ -126,8 +142,13 @@ export function computeBookingDays(now: Date, ranges?: BlackoutRange[], pieni?: 
   const ruota = romeHour(now) >= ORA_SCATTO_FORM && !(oggi.wd === 0 && domenicaComeSabato());
   const today = ruota ? addDays(oggi, 1) : oggi;
 
-  const s1 = nextBookable(today, chiusure, pieni);
-  const s2 = nextBookable(s1.day, chiusure, pieni);
+  const s1 = nextBookable(today, chiusure, pieni, gc);
+  const s2 = nextBookable(s1.day, chiusure, pieni, gc);
+
+  const festiviScavalcati: BookingDay[] = [];
+  for (let g = addDays(today, 1); isoDate(g) < isoDate(s2.day); g = addDays(g, 1)) {
+    if (isGiornoChiuso(isoDate(g), gc)) festiviScavalcati.push(toBookingDay(g));
+  }
 
   return {
     day1: toBookingDay(s1.day),
@@ -135,6 +156,8 @@ export function computeBookingDays(now: Date, ranges?: BlackoutRange[], pieni?: 
     day1Imminente: isoDate(s1.day) === isoDate(addDays(today, 1)),
     chiusuraPrimaDiDay1: s1.chiusuraScavalcata ? toBookingDay(s1.chiusuraScavalcata) : null,
     chiusuraDopoDay1: s2.chiusuraScavalcata ? toBookingDay(s2.chiusuraScavalcata) : null,
+    festiviScavalcati,
+    soloMattina: [s1.day, s2.day].map(isoDate).filter((d) => isSoloMattina(d, gc)),
   };
 }
 
@@ -173,6 +196,32 @@ export function giorniDelLinkForm(
  * emergenza: la call di primo mattino è scomoda e Noemi attacca proprio alle 9.
  */
 const FASCIA = 'dalle 10:00 alle 21:00 (ultimo slot alle 21:00)';
+
+/** Fascia dei giorni «solo mattina» (24 e 31/12): la fascia «la mattina» di Mario. */
+const ULTIMA_MATTINA = `${String(ULTIMA_ORA_MATTINA).padStart(2, '0')}:00`;
+const FASCIA_MATTINA = `SOLO LA MATTINA, dalle 10:00 alle ${ULTIMA_MATTINA} (ultimo slot alle ${ULTIMA_MATTINA}): il pomeriggio e la sera quel giorno non si fissa`;
+
+/**
+ * Festivi e mezze giornate (titolare 30/11/2026): il form JotForm non li conosce e può
+ * mostrare al lead giorni diversi da questi due. La nota vale solo quando la finestra
+ * è toccata da un festivo o da un giorno solo mattina: negli altri giorni il form
+ * coincide e resta la regola «se il form non gli fa scegliere».
+ */
+export const AGENDA_NON_AGGIORNATA =
+  "SE IL LEAD TI DICE CHE L'AGENDA O IL CALENDARIO CHE VEDE NON MOSTRA I GIORNI GIUSTI (non trova il giorno che avete concordato, o vede un festivo): rispondigli che l'appuntamento glielo segni tu, anche se sull'agenda non vede i giorni corretti (es. \"Tranquillo, te lo segno io: vale anche se sull'agenda non vedi ancora i giorni giusti\"), e fissalo lo stesso col tag. Questo vale prima della regola \"se il form non gli fa scegliere\".";
+
+function rigaFestivi(days: BookingDays): string | null {
+  const parti: string[] = [];
+  if (days.festiviScavalcati.length > 0) {
+    parti.push(`GIORNI CHIUSI: ${days.festiviScavalcati.map((d) => d.label).join(', ')} siamo chiusi per le feste e non si fissa nessun appuntamento: non proporli e non accettarli, neanche se te li chiede il lead.`);
+  }
+  for (const d of [days.day1, days.day2]) {
+    if (days.soloMattina.includes(d.date)) {
+      parti.push(`${d.label} si lavora SOLO LA MATTINA: lì fissi solo dalle 10:00 alle ${ULTIMA_MATTINA}. Se il lead vuole il pomeriggio o la sera, proponigli la mattina o l'altro giorno.`);
+    }
+  }
+  return parti.length > 0 ? [...parti, AGENDA_NON_AGGIORNATA].join('\n') : null;
+}
 
 /**
  * Le 9 il bot non le propone mai (PO 27/10/2026). Dal 20 al 27/10 sono finite alle 9 10
@@ -226,20 +275,26 @@ export function bookingSlotsContext(
   // Le ore meno piene dal CRM (PO 09/11/2026) vanno in coda, in tutte e tre le forme.
   // Senza dati dal CRM il blocco è parola per parola quello di prima.
   const base = bookingSlotsBase(now, opts);
-  const ore = opts?.oreOccupate ? bloccoOreDistribuite([base.day1, base.day2], opts.oreOccupate) : null;
+  const ore = opts?.oreOccupate
+    ? bloccoOreDistribuite([base.day1, base.day2], opts.oreOccupate, base.soloMattina)
+    : null;
   return ore ? `${base.testo}\n${ore}` : base.testo;
 }
 
 function bookingSlotsBase(
   now: Date,
   opts?: { ranges?: BlackoutRange[]; pieni?: GiorniPieni; days?: BookingDays },
-): { testo: string; day1: BookingDay; day2: BookingDay } {
+): { testo: string; day1: BookingDay; day2: BookingDay; soloMattina: string[] } {
   // `days` già calcolati: serve a chi deve tenersi i due giorni che il modello ha
   // visto e farli viaggiare fino alla guardia (`checkDataAppuntamento`). Ricalcolarli
   // là è la cosa che rompeva le sere quando l'ancora ruotava alle 20:00 (oggi ruota solo
   // a mezzanotte): il prompt e la guardia vedevano finestre diverse.
-  const { day1, day2, chiusuraPrimaDiDay1, chiusuraDopoDay1 } =
-    opts?.days ?? computeBookingDays(now, opts?.ranges, opts?.pieni);
+  const days = opts?.days ?? computeBookingDays(now, opts?.ranges, opts?.pieni);
+  const { day1, day2, chiusuraPrimaDiDay1, chiusuraDopoDay1 } = days;
+  // Giorni solo mattina: la loro fascia è la mattina. `?? []` per i `days` costruiti a mano.
+  const fasciaDi = (d: BookingDay) => ((days.soloMattina ?? []).includes(d.date) ? FASCIA_MATTINA : FASCIA);
+  const festivi = rigaFestivi({ ...days, festiviScavalcati: days.festiviScavalcati ?? [], soloMattina: days.soloMattina ?? [] });
+  const conFestivi = (righe: string[]) => (festivi ? [...righe.slice(0, -1), festivi, righe[righe.length - 1]] : righe);
   // L'offset è quello del giorno scelto, non di adesso: a cavallo del cambio d'ora
   // (25/10/2026) "+02:00" su un lunedì sposterebbe la call di un'ora.
   const off1 = romeOffset(new Date(`${day1.date}T12:00:00Z`));
@@ -247,28 +302,28 @@ function bookingSlotsBase(
   const fuso = off1 === off2 ? `fuso ${off1}` : `fuso ${off1} per ${day1.date} e ${off2} per ${day2.date}`;
   const tag = `Nel tag [ESITO:APPUNTAMENTO|...] usa la data ISO 8601 del giorno scelto (${day1.date} oppure ${day2.date}) con l'ora concordata e ${fuso}.`;
 
-  const giorni = { day1, day2 };
+  const giorni = { day1, day2, soloMattina: days.soloMattina ?? [] };
   // Forma A — la chiusura si apre subito dopo day1: quel giorno è l'ultimo utile prima dello stop.
   if (chiusuraDopoDay1) {
-    return { ...giorni, testo: [
+    return { ...giorni, testo: conFestivi([
       INTESTAZIONE,
-      `- ${day1.label}, ${FASCIA}`,
+      `- ${day1.label}, ${fasciaDi(day1)}`,
       `CHIUSURA: dopo ${day1.label} siamo chiusi fino a ${chiusuraDopoDay1.label} compreso, si riparte ${day2.label}.`,
       `Proponi SOLO ${day1.label}. Se serve dire perché, dì come stanno le cose: dopo quel giorno siamo chiusi per la settimana di ferragosto. È un fatto, non una leva di vendita: dillo semplicemente, senza spingere sulla fretta.`,
-      `Solo se il lead dice che non può, proponi ${day2.label}, ${FASCIA}.`,
+      `Solo se il lead dice che non può, proponi ${day2.label}, ${fasciaDi(day2)}.`,
       NOVE_SOLO_EMERGENZA,
       ORE_PIENE_E_FORM(day1.label),
       tag,
       AMBITO,
-    ].join('\n') };
+    ]).join('\n') };
   }
 
   // Forma B — siamo dentro la chiusura: si riparte da day1, e il perché si dice.
   if (chiusuraPrimaDiDay1) {
-    return { ...giorni, testo: [
+    return { ...giorni, testo: conFestivi([
       INTESTAZIONE,
-      `- PROPONI SEMPRE PRIMA questo: ${day1.label}, ${FASCIA}`,
-      `- SOLO se il lead proprio non riesce nel giorno sopra: ${day2.label}, ${FASCIA}`,
+      `- PROPONI SEMPRE PRIMA questo: ${day1.label}, ${fasciaDi(day1)}`,
+      `- SOLO se il lead proprio non riesce nel giorno sopra: ${day2.label}, ${fasciaDi(day2)}`,
       `CHIUSURA: siamo chiusi fino a ${chiusuraPrimaDiDay1.label} compreso, la prima data utile è ${day1.label}. Se il lead chiede una data prima, dì come stanno le cose: siamo fermi per la settimana di ferragosto. È un fatto, non una leva di vendita.`,
       UNO_ALLA_VOLTA(day1.label),
       `Puoi fissare l'appuntamento SOLO in uno di questi due giorni e dentro queste fasce orarie. Nessun altro giorno o orario è ammesso.`,
@@ -276,19 +331,19 @@ function bookingSlotsBase(
       ORE_PIENE_E_FORM(day1.label),
       tag,
       AMBITO,
-    ].join('\n') };
+    ]).join('\n') };
   }
 
   // Forma normale — nessuna chiusura in vista: parola per parola com'è sempre stato.
-  return { ...giorni, testo: [
+  return { ...giorni, testo: conFestivi([
     INTESTAZIONE,
-    `- PROPONI SEMPRE PRIMA questo: ${day1.label}, ${FASCIA}`,
-    `- SOLO se il lead proprio non riesce nel giorno sopra: ${day2.label}, ${FASCIA}`,
+    `- PROPONI SEMPRE PRIMA questo: ${day1.label}, ${fasciaDi(day1)}`,
+    `- SOLO se il lead proprio non riesce nel giorno sopra: ${day2.label}, ${fasciaDi(day2)}`,
     UNO_ALLA_VOLTA(day1.label),
     `Puoi fissare l'appuntamento SOLO in uno di questi due giorni e dentro queste fasce orarie. Nessun altro giorno o orario è ammesso.`,
     NOVE_SOLO_EMERGENZA,
     ORE_PIENE_E_FORM(day1.label),
     tag,
     AMBITO,
-  ].join('\n') };
+  ]).join('\n') };
 }

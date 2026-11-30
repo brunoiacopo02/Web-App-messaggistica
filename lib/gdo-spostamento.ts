@@ -5,6 +5,9 @@ import { firstNameOf } from './name';
 import { giornoRoma, oraRoma, romeDayKey, romeHour, romeMinute, sameInstant } from './rome-time';
 import { parlaDiDisdireOSpostare } from './gdo-warmup';
 import { FASCE, oreAffollate, oreDaProporre, type OreOccupate } from './ore-occupate';
+import {
+  giorniChiusiCorrenti, isGiornoChiuso, isSoloMattina, ULTIMA_ORA_MATTINA, type GiorniChiusi,
+} from './giorni-chiusi';
 import { linkVideoAggiornato } from './outbound-sanitize';
 
 /**
@@ -123,14 +126,19 @@ function lavorativoDopo(key: string): string {
  * (`src/lib/bot-fissatore/spostamentoGdo.ts`); i giorni chiusi si tolgono, non si
  * sostituiscono, così il bot non propone mai un giorno che il CRM rifiuterebbe.
  */
-export function giorniSpostamento(now: Date, ranges: BlackoutRange[]): string[] {
+export function giorniSpostamento(
+  now: Date,
+  ranges: BlackoutRange[],
+  gc: GiorniChiusi = giorniChiusiCorrenti(),
+): string[] {
   const giorni: string[] = [];
   let key = romeDayKey(now);
   for (let i = 0; i < SPOSTAMENTO_GIORNI; i++) {
     key = lavorativoDopo(key);
     giorni.push(key);
   }
-  return giorni.filter((g) => isBookableDate(g, ranges));
+  // I festivi (giorni-chiusi.ts) si tolgono come la chiusura lunga.
+  return giorni.filter((g) => isBookableDate(g, ranges) && !isGiornoChiuso(g, gc));
 }
 
 /**
@@ -218,7 +226,8 @@ export type MotivoDataNonValida =
   | 'domenica'
   | 'giorno_chiuso'
   | 'fuori_finestra'
-  | 'fuori_fascia';
+  | 'fuori_fascia'
+  | 'solo_mattina';
 
 /** La data del tag [SPOSTA|...] è buona? `null` = sì. Tutto in ora di Roma. */
 export function motivoDataNonValida(
@@ -226,6 +235,7 @@ export function motivoDataNonValida(
   vecchia: string | null,
   nowMs: number,
   ranges: BlackoutRange[],
+  gc: GiorniChiusi = giorniChiusiCorrenti(),
 ): MotivoDataNonValida | null {
   if (!date || !date.trim()) return 'assente';
   if (!isoWithOffset(date.trim())) return 'illeggibile';
@@ -235,10 +245,11 @@ export function motivoDataNonValida(
   const quando = new Date(t);
   const giorno = romeDayKey(quando);
   if (new Date(`${giorno}T12:00:00Z`).getUTCDay() === 0) return 'domenica';
-  if (!isBookableDate(giorno, ranges)) return 'giorno_chiuso';
-  if (!giorniSpostamento(new Date(nowMs), ranges).includes(giorno)) return 'fuori_finestra';
+  if (!isBookableDate(giorno, ranges) || isGiornoChiuso(giorno, gc)) return 'giorno_chiuso';
+  if (!giorniSpostamento(new Date(nowMs), ranges, gc).includes(giorno)) return 'fuori_finestra';
   const minuti = romeHour(quando) * 60 + romeMinute(quando);
   if (minuti < DA_MIN || minuti > A_MIN) return 'fuori_fascia';
+  if (isSoloMattina(giorno, gc) && minuti > ULTIMA_ORA_MATTINA * 60) return 'solo_mattina';
   return null;
 }
 
@@ -271,6 +282,7 @@ export function notaSpostamentoPrompt(i: {
   const giorni = elencoGiorni(i.giorni);
   const call = `${giornoRoma(i.callAt)} alle ${oraRoma(i.callAt)}`;
   const menoPiene = righeOreMenoPiene(i.giorni, i.oreOccupate ?? null);
+  const soloMattina = i.giorni.filter((g) => isSoloMattina(g, giorniChiusiCorrenti()));
   const laCall = i.callPassata
     ? `la sua videochiamata era ${call} e non si è fatta: se vuole rifarla la sposti tu a un giorno nuovo`
     : `la sua videochiamata è ${call}`;
@@ -279,6 +291,9 @@ export function notaSpostamentoPrompt(i: {
     `Se ti chiede di spostare, o ti dice che non ce la fa, rispondi con tono deciso ma gentile, frasi corte e parole semplici. Fagli sentire che aveva preso un impegno, per esempio: "Avevi preso un impegno e la videochiamata era riservata a te. Si può spostare una volta sola: dimmi giorno e ora in cui sei sicuro di esserci." Puoi spostarla solo a ${giorni}, dalle 10:00 alle 21:00: questi sono i limiti, non una proposta da fargli. Le 9:00 non proporle mai: accettale solo se ti dice che è l'unico orario possibile.`,
     `ORARIO SICURO: lo scopo non è un orario qualsiasi, è un orario in cui è CERTO di esserci. Non proporgli tu orari al buio e non dargli fasce generiche ("dalle 10 in poi", "dalle 10 alle 21", "quando vuoi"): chi li accetta per cortesia poi salta di nuovo. Chiedigli quando è davvero sicuro di poterci essere, partendo da quello che ti ha raccontato di lavoro, turni, figli o impegni (es. "Giovedì che turno fai? Dimmi un'ora in cui sei sicuro di essere libero e col telefono in mano"). Se ti chiede di proporre tu, prima chiedigli che impegni ha in quei giorni, poi proponi due ore precise che stanno sicuramente fuori da quegli impegni. Una domanda alla volta.`,
     `CONFERMA PRIMA DI SPOSTARE: quando ti dà un giorno e un'ora dentro quei giorni e quella fascia, NON spostare subito. Prima chiedigli una conferma esplicita, una domanda sola, richiamando l'impegno che ti ha detto se c'è (es. "Giovedì 29 alle 18: a quell'ora sei sicuro di esserci, anche col turno che finisce alle 17?"). Se nello stesso messaggio ti aveva già detto lui che a quell'ora è sicuro di esserci, la conferma c'è già. Se tentenna ("penso di sì", "dovrei", "spero", "salvo imprevisti", "vediamo") non spostare: chiedigli cosa potrebbe impedirglielo e cercate insieme un orario davvero sicuro.`,
+    ...(soloMattina.length > 0 ? [
+      `${elencoGiorni(soloMattina)} si lavora SOLO LA MATTINA: lì puoi spostarla solo fino alle ${ULTIMA_ORA_MATTINA}:00, il pomeriggio e la sera no.`,
+    ] : []),
     ...(menoPiene ? [
       `ORE MENO PIENE (criterio secondario, solo fra orari che per lui sono ugualmente sicuri: la sicurezza viene prima): ${menoPiene}. Se è lui a dirti un'ora sicura, va bene quella anche se è fra le già piene: non dirgli che è piena e non provare a spostarla.`,
     ] : []),
