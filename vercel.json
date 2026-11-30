@@ -42,6 +42,10 @@
       "schedule": "15,45 * * * *"
     },
     {
+      "path": "/api/cron/agenda-jotform",
+      "schedule": "1 18,19 * * *"
+    },
+    {
       "path": "/api/cron/lancio-aperture",
       "schedule": "*/15 5-21 * * *"
     },
