@@ -89,6 +89,13 @@ describe('intake con `database: true`', () => {
     expect(await res.json()).toEqual({ ok: true, accettato: true, conversationId: 90, leadIdCorrente: 'lead-1', database: { variante: 'c' } });
   });
 
+  it("pool del CRM (v1.19): la sigla arriva all'arruolamento database", async () => {
+    vi.mocked(enrollDatabaseLead).mockResolvedValue({ tipo: 'aperto', ok: true, conversationId: 91, variante: 'a', numero: 'whatsapp:+393522018718', sid: 'SM9' });
+    const res = await chiama({ ...BASE, funnel: 'Database', database: true, pool: 'DB_2026_09' });
+    expect(vi.mocked(enrollDatabaseLead).mock.calls[0][1]).toMatchObject({ crmLeadId: 'lead-1', pool: 'DB_2026_09' });
+    expect(await res.json()).toMatchObject({ ok: true, accettato: true, conversationId: 91 });
+  });
+
   it('interruttore spento o tetti pieni: accettato:false con database_non_aperto (il CRM lo ripropone)', async () => {
     vi.mocked(enrollDatabaseLead).mockResolvedValue({ tipo: 'rifiuto', motivo: 'database_non_aperto', dettaglio: 'spento' });
     const res = await chiama({ ...BASE, database: true });

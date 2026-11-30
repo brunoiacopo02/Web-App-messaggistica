@@ -335,3 +335,20 @@ describe('campo riscaldamento', () => {
     }
   });
 });
+
+describe('pool (contratto v1.19, PO 30/11/2026)', () => {
+  const b = { leadId: 'L', phone: '+393331234567', companyId: 'fenice' };
+  it('vale solo sui lead di database e solo con una sigla pulita', () => {
+    expect(parseIntakePayload({ ...b, database: true, pool: 'DB_2026_09' })).toMatchObject({ ok: true, value: { database: true, pool: 'DB_2026_09' } });
+    expect(parseIntakePayload({ ...b, database: true, pool: ' db_2026_09 ' })).toMatchObject({ ok: true, value: { pool: 'DB_2026_09' } });
+    // Scritto male: si rifiuta (revisione 30/11/2026), mai lavorato come database del marketing.
+    for (const pool of ['', 'x', 'DB 2026', 42, 'DB-2026-09', {}]) {
+      expect(parseIntakePayload({ ...b, database: true, pool })).toEqual({ ok: false, reason: 'pool_non_valido' });
+    }
+    // Assente o null: database del marketing, come prima.
+    const nullo = parseIntakePayload({ ...b, database: true, pool: null });
+    expect(nullo.ok && 'pool' in nullo.value).toBe(false);
+    const senzaDatabase = parseIntakePayload({ ...b, pool: 'DB_2026_09' });
+    expect(senzaDatabase.ok && 'pool' in senzaDatabase.value).toBe(false);
+  });
+});

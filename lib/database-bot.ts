@@ -143,12 +143,24 @@ export type SettingsDatabase = {
    * Assente = come prima.
    */
   riapriTutti: boolean;
+  /**
+   * POOL del CRM (PO 30/11/2026, contratto v1.19): lead di database con `pool` nel push
+   * (es. `DB_2026_09`, i contatti di settembre che avevano gia' risposto al bot).
+   * `pool_per_numero`: aperture del pool al giorno per ogni numero ammesso, IN AGGIUNTA al
+   * marketing: non consumano `tetto_giorno`, `tetto_numero` ne' `riaperture_max_giorno`, e
+   * le aperture del marketing non consumano questa quota. 0 o assente = pool spento.
+   */
+  poolPerNumero: number;
+  /** `pool_numeri`: i numeri del pool (come `numeri`). Assente = quelli di `numeri`, poi tutto il giro. */
+  poolNumeri: string[] | null;
+  /** `pool_varianti`: le varianti del pool. Assente = `varianti_riapertura`, poi quelle in rotazione. */
+  poolVarianti: VarianteDatabase[] | null;
 };
 
 export const SETTINGS_DATABASE_SPENTO: SettingsDatabase = {
   attivo: false, tettoGiorno: TETTO_GIORNO_DEFAULT, tettoNumero: TETTO_NUMERO_DEFAULT, varianti: [...VARIANTI_DATABASE],
   fuoriTetto: false, numeri: null, riprendiChatDopoGiorni: null, riapertureMaxGiorno: null, variantiRiapertura: null,
-  soloChiHaRisposto: false, riapriTutti: false,
+  soloChiHaRisposto: false, riapriTutti: false, poolPerNumero: 0, poolNumeri: null, poolVarianti: null,
 };
 
 /** Solo le cifre del numero: `whatsapp:+39 352...` e `39352...` sono lo stesso numero. */
@@ -186,17 +198,39 @@ export function parseSettingsDatabase(raw: unknown): SettingsDatabase {
     varianti: scritte ? VARIANTI_DATABASE.filter((v) => scritte.includes(v)) : [...VARIANTI_DATABASE],
     fuoriTetto: o.fuori_tetto === true,
     // Lista presente ma vuota o tutta sporca = nessun numero (mai "tutti" per sbaglio).
-    numeri: Array.isArray(o.numeri)
-      ? o.numeri.map((n) => (typeof n === 'string' ? cifreNumero(n) : '')).filter((n) => n.length >= 8)
-      : null,
+    numeri: listaNumeri(o.numeri),
     riprendiChatDopoGiorni: interoOpzionale(o.giorni_fermo, 1, 365),
     riapertureMaxGiorno: interoOpzionale(o.riaperture_max_giorno, 0, 1000),
-    variantiRiapertura: Array.isArray(o.varianti_riapertura)
-      ? VARIANTI_DATABASE.filter((v) => (o.varianti_riapertura as unknown[]).some((x) => typeof x === 'string' && x.trim().toLowerCase() === v))
-      : null,
+    variantiRiapertura: listaVarianti(o.varianti_riapertura),
     soloChiHaRisposto: o.solo_chi_ha_risposto === true,
     riapriTutti: o.riapri_tutti === true,
+    poolPerNumero: tetto(o.pool_per_numero, 0),
+    poolNumeri: listaNumeri(o.pool_numeri),
+    poolVarianti: listaVarianti(o.pool_varianti),
   };
+}
+
+/** Numeri scritti nelle impostazioni (cifre). Assente = null; presente ma vuota o sporca = []. */
+function listaNumeri(raw: unknown): string[] | null {
+  return Array.isArray(raw)
+    ? raw.map((n) => (typeof n === 'string' ? cifreNumero(n) : '')).filter((n) => n.length >= 8)
+    : null;
+}
+
+function listaVarianti(raw: unknown): VarianteDatabase[] | null {
+  return Array.isArray(raw)
+    ? VARIANTI_DATABASE.filter((v) => (raw as unknown[]).some((x) => typeof x === 'string' && x.trim().toLowerCase() === v))
+    : null;
+}
+
+/**
+ * I numeri del giro su cui apre un lead di database: per il pool `pool_numeri`, se assente
+ * `numeri`; per il marketing `numeri`. Nessun elenco = tutto il giro. Lo usano
+ * l'arruolamento e il calcolo della quota mensile del pool (scripts/telefoni-risposto-pool.ts).
+ */
+export function numeriDelGiro(settings: SettingsDatabase, giro: readonly string[], pool: boolean): string[] {
+  const elenco = pool ? (settings.poolNumeri ?? settings.numeri) : settings.numeri;
+  return elenco ? giro.filter((n) => elenco.includes(cifreNumero(n))) : [...giro];
 }
 
 /** Un intero nell'intervallo, altrimenti null (= opzione assente: si resta come prima). */
