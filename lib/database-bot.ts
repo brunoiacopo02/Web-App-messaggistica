@@ -239,13 +239,25 @@ export type SettingsDatabase = {
    * account, e dove non e' approvata la quota 3NR torna al bucket di settembre.
    */
   pool3nrAttivo: boolean;
+  /**
+   * `pool_altro_numero_fino` (titolare 01/12/2026, PROVA fino al 5/12/2026): data ISO fino a
+   * cui un lead del pool, se il numero della chat oggi non puo' aprire, parte dal numero HIGH
+   * meno carico di `pool_numeri` con quota per il bucket (la chat passa a quel numero).
+   * Assente, illeggibile o scaduta = solo il numero della chat. In ms epoch.
+   */
+  poolAltroNumeroFinoMs: number | null;
 };
+
+/** La prova "pool da un altro numero" e' accesa adesso? (`pool_altro_numero_fino` nel futuro) */
+export function poolAltroNumeroAcceso(settings: SettingsDatabase, nowMs: number): boolean {
+  return settings.poolAltroNumeroFinoMs !== null && nowMs <= settings.poolAltroNumeroFinoMs;
+}
 
 export const SETTINGS_DATABASE_SPENTO: SettingsDatabase = {
   attivo: false, tettoGiorno: TETTO_GIORNO_DEFAULT, tettoNumero: TETTO_NUMERO_DEFAULT, varianti: [...VARIANTI_DATABASE],
   fuoriTetto: false, numeri: null, riprendiChatDopoGiorni: null, riapertureMaxGiorno: null, variantiRiapertura: null,
   soloChiHaRisposto: false, riapriTutti: false, poolPerNumero: 0, poolNumeri: null, poolVarianti: null, frenoDisattivato: false,
-  poolQuote: null, pool3nrAttivo: false,
+  poolQuote: null, pool3nrAttivo: false, poolAltroNumeroFinoMs: null,
 };
 
 /** Solo le cifre del numero: `whatsapp:+39 352...` e `39352...` sono lo stesso numero. */
@@ -295,7 +307,15 @@ export function parseSettingsDatabase(raw: unknown): SettingsDatabase {
     frenoDisattivato: !!o.freno && typeof o.freno === 'object' && (o.freno as Record<string, unknown>).disattivato === true,
     poolQuote: quotePool(o.pool_quote),
     pool3nrAttivo: o.pool_3nr_attivo === true,
+    poolAltroNumeroFinoMs: dataOpzionale(o.pool_altro_numero_fino),
   };
+}
+
+/** Una data ISO scritta come stringa; altro o illeggibile = null. */
+function dataOpzionale(raw: unknown): number | null {
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /** `pool_quote`: oggetto bucket -> intero 0-1000. Non un oggetto = null; valori sporchi = 0. */

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { enrollDatabaseLead, chiaveTelefono, depsDatabase, type DepsDatabase, type ChatDelNumero } from './database-enroll';
-import { parseSettingsDatabase, scegliVariante, motivoChatNonRiapribile, FUNNEL_CHAT_DATABASE, EVENTO_DATABASE_APERTURA, type VarianteDatabase, type StatoChatEsistente, quotaPoolSulNumero, ePool3nr, testoApertura3nr, varianteDaTemplateSid, tuttiISidDatabase, databaseContextNote, scegliVariante3nr, testoApertura3nrDomanda } from './database-bot';
+import { parseSettingsDatabase, scegliVariante, motivoChatNonRiapribile, FUNNEL_CHAT_DATABASE, EVENTO_DATABASE_APERTURA, type VarianteDatabase, type StatoChatEsistente, quotaPoolSulNumero, ePool3nr, testoApertura3nr, varianteDaTemplateSid, tuttiISidDatabase, databaseContextNote, scegliVariante3nr, testoApertura3nrDomanda, poolAltroNumeroAcceso } from './database-bot';
 import { parseTettiNumeri, type StatoQualitaLetto } from './tetti-numeri';
 import { giornoRoma } from './qualita-numeri';
 import type { StatoFreno } from './freno-database';
@@ -1053,5 +1053,129 @@ describe("pool 3NR: test A/B con l'apertura a domanda aperta e nota per Marta (t
     }
     expect(databaseContextNote({ variante: '3nr', offertaBfNelPrompt: false })).toMatch(/Fissiamone uno nuovo.*NON fissare subito/);
     expect(databaseContextNote({ variante: '3nr_domanda', offertaBfNelPrompt: false })).toMatch(/parti dalla sua risposta/);
+  });
+});
+
+describe("pool da un altro numero: prova fino al 5/12/2026 (titolare 01/12/2026)", () => {
+  const VECCHIA = { esiste: true as const, conversationId: 900, crmLeadId: 'lead-vecchio', crmFunnel: 'CORSO 10 ORE' };
+  const N0042 = 'whatsapp:+393520000042';
+  const FINO = '2026-12-05T23:59:59+01:00';
+  const PROVA = {
+    attivo: true, giorni_fermo: 7, riapri_tutti: true, tetto_giorno: 50, tetto_numero: 11, pool_per_numero: 5,
+    pool_quote: { DB_2026_09: 3, DB_3NR_2026_10: 2 }, pool_3nr_attivo: true,
+    pool_numeri: [ELIXIR, N8061, N0047, P], pool_altro_numero_fino: FINO,
+  };
+  const SETT = { ...ARGS, pool: 'DB_2026_09' };
+  const TRE = { ...ARGS, pool: 'DB_3NR_2026_10' };
+  const SID3 = 'HX3nr';
+  const IL_3 = Date.parse('2026-12-03T10:00:00+01:00');
+  beforeEach(() => { vi.stubEnv('DATABASE_OPENING_SID_3NR', SID3); });
+  const conNumeri = (deps: DepsDatabase) => { deps.numeri = () => [ELIXIR, N8061, N0047, P, N0042]; return deps; };
+
+  it("impostazioni: la data si legge, assente o sporca = spenta, e la prova vale fino alla scadenza", () => {
+    const s = parseSettingsDatabase(PROVA);
+    expect(s.poolAltroNumeroFinoMs).toBe(Date.parse(FINO));
+    expect(poolAltroNumeroAcceso(s, IL_3)).toBe(true);
+    expect(poolAltroNumeroAcceso(s, Date.parse('2026-12-06T00:00:01+01:00'))).toBe(false);
+    expect(parseSettingsDatabase({ ...PROVA, pool_altro_numero_fino: 'boh' }).poolAltroNumeroFinoMs).toBeNull();
+    expect(parseSettingsDatabase({ attivo: true }).poolAltroNumeroFinoMs).toBeNull();
+  });
+
+  it("numero della chat pieno per il bucket: apre dal numero HIGH meno carico, la chat passa li' e l'evento lo segna", async () => {
+    const { deps, chiamate, eventi } = mondo({
+      nowMs: IL_3, chat: VECCHIA, settings: PROVA,
+      poolOggiBucket: { [N0047]: { DB_2026_09: 3 }, [ELIXIR]: { DB_2026_09: 2 }, [N8061]: { DB_2026_09: 1 }, [P]: { DB_2026_09: 3, DB_3NR_2026_10: 2 } },
+    });
+    const r = await enroll(conNumeri(deps), SETT);
+    expect(r).toMatchObject({ tipo: 'aperto', ok: true, conversationId: 900, numero: N8061, riaperta: true });
+    expect(chiamate.creaChat).toHaveLength(0);
+    expect(chiamate.aggiorna[0].patch).toMatchObject({ wa_number: N8061, crm_funnel: FUNNEL_CHAT_DATABASE });
+    expect(chiamate.invia[0]).toMatchObject({ from: N8061 });
+    expect(eventi.find((e) => e.type === EVENTO_DATABASE_APERTURA)?.payload)
+      .toMatchObject({ pool: 'DB_2026_09', numero: N8061, numeroDiverso: true, numeroPrima: N0047 });
+  });
+
+  it("numero della chat libero: resta il suo anche se un altro e' meno carico", async () => {
+    const { deps, chiamate, eventi } = mondo({
+      nowMs: IL_3, chat: VECCHIA, settings: PROVA, poolOggiBucket: { [N0047]: { DB_2026_09: 2 } },
+    });
+    expect(await enroll(conNumeri(deps), SETT)).toMatchObject({ tipo: 'aperto', numero: N0047 });
+    expect('wa_number' in chiamate.aggiorna[0].patch).toBe(false);
+    expect('numeroDiverso' in eventi.find((e) => e.type === EVENTO_DATABASE_APERTURA)!.payload).toBe(false);
+  });
+
+  it("numero della chat non HIGH: parte da un altro numero", async () => {
+    const { deps } = mondo({ nowMs: IL_3, chat: VECCHIA, settings: PROVA, qualita: qualitaOggi(IL_3, { [N0047]: 'MEDIUM' }) });
+    const r = await enroll(conNumeri(deps), SETT);
+    expect(r).toMatchObject({ tipo: 'aperto' });
+    expect((r as { numero: string }).numero).not.toBe(N0047);
+  });
+
+  it("numero della chat a riposo: parte da un altro numero", async () => {
+    const { deps } = mondo({ nowMs: IL_3, chat: VECCHIA, settings: PROVA, tetti: { [ELIXIR]: 70, [N8061]: 70, [P]: 15 } });
+    const r = await enroll(conNumeri(deps), SETT);
+    expect(r).toMatchObject({ tipo: 'aperto' });
+    expect((r as { numero: string }).numero).not.toBe(N0047);
+  });
+
+  it("numero della chat fuori da pool_numeri: parte da uno dei numeri del pool", async () => {
+    const { deps } = mondo({ nowMs: IL_3, chat: VECCHIA, settings: { ...PROVA, pool_numeri: [ELIXIR] } });
+    expect(await enroll(conNumeri(deps), SETT)).toMatchObject({ tipo: 'aperto', numero: ELIXIR });
+  });
+
+  it("lo 0042 mai: fuori da pool_numeri, anche se e' il meno carico e gli altri sono pieni", async () => {
+    const pieni = { [N0047]: { DB_2026_09: 3 }, [ELIXIR]: { DB_2026_09: 3 }, [N8061]: { DB_2026_09: 3 }, [P]: { DB_2026_09: 3 } };
+    const { deps, chiamate } = mondo({ nowMs: IL_3, chat: VECCHIA, settings: PROVA, poolOggiBucket: pieni });
+    expect(await enroll(conNumeri(deps), SETT)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_attiva', dettaglio: 'numero_chat_non_disponibile' });
+    expect(chiamate.invia).toHaveLength(0);
+    expect(chiamate.aggiorna).toHaveLength(0);
+    expect(chiamate.approvato.some(([, n]) => n === N0042)).toBe(false);
+    const libero = mondo({ nowMs: IL_3, chat: VECCHIA, settings: PROVA, poolOggiBucket: { [N0047]: { DB_2026_09: 3 } } });
+    const r = await enroll(conNumeri(libero.deps), SETT);
+    expect(r).toMatchObject({ tipo: 'aperto' });
+    expect((r as { numero: string }).numero).not.toBe(N0042);
+  });
+
+  it("quota per bucket: un 3NR con la chat piena va dove c'e' posto per il 3NR, col template 3NR approvato su quel numero", async () => {
+    const { deps, chiamate } = mondo({
+      nowMs: IL_3, chat: VECCHIA, settings: PROVA,
+      poolOggiBucket: { [N0047]: { DB_3NR_2026_10: 2 }, [ELIXIR]: { DB_3NR_2026_10: 2 }, [N8061]: { DB_2026_09: 3, DB_3NR_2026_10: 1 } },
+      approvati: { [N0047]: [SID3], [ELIXIR]: [SID3], [N8061]: [SID3], [P]: [] },
+    });
+    const r = await enroll(conNumeri(deps), TRE);
+    expect(r).toMatchObject({ tipo: 'aperto', variante: '3nr', numero: N8061 });
+    expect(chiamate.invia[0]).toMatchObject({ sid: SID3, from: N8061 });
+    expect(chiamate.aggiorna[0].patch).toMatchObject({ wa_number: N8061 });
+  });
+
+  it("dopo la scadenza (o senza la chiave): torna il solo numero della chat", async () => {
+    const pieno = { [N0047]: { DB_2026_09: 3 } };
+    const dopo = mondo({ nowMs: Date.parse('2026-12-07T10:00:00+01:00'), chat: VECCHIA, settings: PROVA, poolOggiBucket: pieno });
+    expect(await enroll(conNumeri(dopo.deps), SETT)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'numero_chat_non_disponibile' });
+    const { pool_altro_numero_fino: _scaduta, ...senza } = PROVA;
+    const senzaChiave = mondo({ nowMs: IL_3, chat: VECCHIA, settings: senza, poolOggiBucket: pieno });
+    expect(await enroll(conNumeri(senzaChiave.deps), SETT)).toMatchObject({ tipo: 'rifiuto', dettaglio: 'numero_chat_non_disponibile' });
+    expect(senzaChiave.chiamate.invia).toHaveLength(0);
+  });
+
+  it.each([
+    ['pausa_manuale', { pausata: true }],
+    ['chat_gdo', { chatGdo: true }],
+    ['opt_out', { optOut: true }],
+    ['senza_whatsapp', { senzaWhatsapp: true }],
+  ])("le regole della chat del pool restano: %s = rifiuto anche nella prova", async (dettaglio, stato) => {
+    const { deps, chiamate } = mondo({ nowMs: IL_3, chat: VECCHIA, settings: PROVA, stato, poolOggiBucket: { [N0047]: { DB_2026_09: 3 } } });
+    expect(await enroll(conNumeri(deps), SETT)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_esistente', dettaglio });
+    expect(chiamate.invia).toHaveLength(0);
+  });
+
+  it("chat viva: si riprova piu' avanti anche nella prova", async () => {
+    const { deps } = mondo({ nowMs: IL_3, chat: VECCHIA, settings: PROVA, stato: { ultimoMessaggioMs: IL_3 - 2 * 24 * 3600_000 } });
+    expect(await enroll(conNumeri(deps), SETT)).toMatchObject({ tipo: 'rifiuto', motivo: 'database_chat_attiva', dettaglio: 'chat_attiva' });
+  });
+
+  it("il marketing non cambia: la chiave vale solo per il pool", async () => {
+    const { deps } = mondo({ nowMs: IL_3, chat: VECCHIA, settings: { ...PROVA, riapri_tutti: false }, databaseOggi: { [N0047]: 11 } });
+    expect(await enroll(conNumeri(deps))).toMatchObject({ tipo: 'rifiuto', dettaglio: 'numero_chat_non_disponibile' });
   });
 });
