@@ -22,11 +22,19 @@ const PAYLOAD = {
  * messaggio appena inviato, che cambia nel tempo come farebbero le status callback.
  */
 function makeSupabase(
-  opts: { convPrecedente?: any; statusSequence?: (string | null | { status: string | null; code: number | null })[]; settingsRows?: { key: string; value: unknown }[] } = {},
+  opts: {
+    convPrecedente?: any;
+    statusSequence?: (string | null | { status: string | null; code: number | null })[];
+    settingsRows?: { key: string; value: unknown }[];
+    /** Altre chat legate allo stesso lead CRM (agenda mandata prima a un altro numero). */
+    altreChat?: any[];
+    /** La chat su cui è appena partita l'agenda, per leggerne l'appuntamento. */
+    chatNuova?: any;
+  } = {},
 ) {
   const statusSequence = opts.statusSequence ?? [null];
   let letture = 0;
-  const calls = { updates: [] as any[], events: [] as any[] };
+  const calls = { updates: [] as any[], events: [] as any[], updatesById: [] as { id: unknown; payload: any }[] };
 
   const supabase: any = {
     from(table: string) {
@@ -44,10 +52,15 @@ function makeSupabase(
               eq() { return stub; },
               order() { return stub; },
               limit() { return Promise.resolve({ data: opts.convPrecedente ? [opts.convPrecedente] : [] }); },
+              neq() { return Promise.resolve({ data: opts.altreChat ?? [] }); },
+              maybeSingle() { return Promise.resolve({ data: opts.chatNuova ?? null }); },
             };
             return stub;
           },
-          update(payload: any) { calls.updates.push(payload); return { eq() { return Promise.resolve({}); } }; },
+          update(payload: any) {
+            calls.updates.push(payload);
+            return { eq(_col: string, id: unknown) { calls.updatesById.push({ id, payload }); return Promise.resolve({}); } };
+          },
         };
       }
       if (table === 'messages') {
@@ -209,6 +222,94 @@ describe('runSendAgenda — deduplica a 15 minuti', () => {
 
     expect(res.deduplicato ?? false).toBe(false);
     expect(enrollGdoLeadAsPostino).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('runSendAgenda — agenda su un altro numero (titolare 01/12/2026)', () => {
+  const ORA = Date.parse('2026-12-01T16:10:00Z');
+  const minutiFa = (m: number) => new Date(ORA - m * 60_000).toISOString();
+  const conOrologio = () => {
+    let t = ORA;
+    return { now: () => t, sleep: async (ms: number) => { t += ms; } };
+  };
+
+  it("entro 15 minuti ma su un numero diverso → l'agenda parte, niente deduplica", async () => {
+    const { supabase, calls } = makeSupabase({
+      convPrecedente: { id: 37495, gdo_agenda_at: minutiFa(3), gdo_agenda_esito: 'inviato', leads: { phone_e164: '+393515395878' } },
+      statusSequence: ['delivered'],
+    });
+
+    const res = await runSendAgenda(supabase, PAYLOAD, conOrologio());
+
+    expect(res.deduplicato ?? false).toBe(false);
+    expect(res).toMatchObject({ ok: true, esito: 'consegnato', conversationId: 42 });
+    expect(enrollGdoLeadAsPostino).toHaveBeenCalledTimes(1);
+    expect(calls.events.some((e) => e.type === 'gdo_agenda_dedup')).toBe(false);
+  });
+
+  it('entro 15 minuti sullo stesso numero → resta la deduplica', async () => {
+    const { supabase } = makeSupabase({
+      convPrecedente: { id: 42, gdo_agenda_at: minutiFa(3), gdo_agenda_esito: 'inviato', leads: { phone_e164: '+393331234567' } },
+    });
+
+    const res = await runSendAgenda(supabase, PAYLOAD, conOrologio());
+
+    expect(res).toMatchObject({ ok: true, deduplicato: true, conversationId: 42 });
+    expect(enrollGdoLeadAsPostino).not.toHaveBeenCalled();
+  });
+
+  it('la chat nuova diventa quella del lead: appuntamento copiato, chat vecchia staccata', async () => {
+    const { supabase, calls } = makeSupabase({
+      statusSequence: ['delivered'],
+      altreChat: [{ id: 37495, gdo_appuntamento_at: '2026-12-02T14:00:00Z', gdo_appuntamento_set_at: '2026-12-01T16:05:17Z', bot_followups_sent: 0 }],
+      chatNuova: { gdo_appuntamento_at: null },
+    });
+
+    await runSendAgenda(supabase, PAYLOAD, conOrologio());
+
+    expect(calls.updatesById).toContainEqual({ id: 42, payload: { gdo_appuntamento_at: '2026-12-02T14:00:00Z', gdo_appuntamento_set_at: '2026-12-01T16:05:17Z' } });
+    expect(calls.updatesById).toContainEqual({
+      id: 37495,
+      payload: { crm_lead_id: null, gdo_appuntamento_at: null, gdo_appuntamento_set_at: null, bot_followups_sent: 1 },
+    });
+    expect(calls.events.find((e) => e.type === 'gdo_agenda_chat_spostata')?.payload).toMatchObject({ conversationId: 42, appuntamentoCopiato: '2026-12-02T14:00:00Z' });
+  });
+
+  it('la chat nuova ha già un appuntamento → non si sovrascrive, la vecchia si stacca lo stesso', async () => {
+    const { supabase, calls } = makeSupabase({
+      statusSequence: ['delivered'],
+      altreChat: [{ id: 37495, gdo_appuntamento_at: '2026-12-02T14:00:00Z', gdo_appuntamento_set_at: '2026-12-01T16:05:17Z', bot_followups_sent: 2 }],
+      chatNuova: { gdo_appuntamento_at: '2026-12-03T09:00:00Z' },
+    });
+
+    await runSendAgenda(supabase, PAYLOAD, conOrologio());
+
+    expect(calls.updatesById.some((u) => u.id === 42 && 'gdo_appuntamento_at' in u.payload)).toBe(false);
+    expect(calls.updatesById).toContainEqual({
+      id: 37495,
+      payload: { crm_lead_id: null, gdo_appuntamento_at: null, gdo_appuntamento_set_at: null, bot_followups_sent: 2 },
+    });
+  });
+
+  it('agenda fallita sul numero nuovo → la chat vecchia resta del lead', async () => {
+    const { supabase, calls } = makeSupabase({
+      statusSequence: [{ status: 'undelivered', code: 63024 }],
+      altreChat: [{ id: 37495, gdo_appuntamento_at: '2026-12-02T14:00:00Z', gdo_appuntamento_set_at: null, bot_followups_sent: 0 }],
+    });
+
+    const res = await runSendAgenda(supabase, PAYLOAD, conOrologio());
+
+    expect(res.esito).toBe('fallito');
+    expect(calls.updatesById.some((u) => u.id === 37495)).toBe(false);
+    expect(calls.events.some((e) => e.type === 'gdo_agenda_chat_spostata')).toBe(false);
+  });
+
+  it("nessun'altra chat legata → niente da spostare", async () => {
+    const { supabase, calls } = makeSupabase({ statusSequence: ['delivered'] });
+
+    await runSendAgenda(supabase, PAYLOAD, conOrologio());
+
+    expect(calls.events.some((e) => e.type === 'gdo_agenda_chat_spostata')).toBe(false);
   });
 });
 
