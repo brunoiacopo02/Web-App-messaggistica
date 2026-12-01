@@ -316,20 +316,24 @@ export function blackFridayContextNote(i: {
   const vsl = i.vslLink?.trim() || null;
   const daInserzione = i.ingresso === 'inserzione';
   const primaDellInizio = i.nowMs < INIZIO_BLACK_FRIDAY_MS;
+  // Proroga dei lead BF (titolare 01/12/2026): il numero dei posti e' quello della nota
+  // «ULTIMI POSTI» (5), non `posti` di app_settings: niente riga POSTI col vecchio numero.
+  const inProroga = !!(scadenza && i.scadenzaPerTutti && i.nowMs > i.scadenzaPerTutti.atMs);
   const righe = [
     daInserzione
       ? "CONTESTO FUNNEL BLACK FRIDAY: questo lead ha lasciato i suoi contatti da una nostra inserzione del Black Friday (non dal link dell'email): il primo messaggio gliel'abbiamo mandato noi. E' interessato all'offerta Black Friday sui nostri percorsi."
       : "CONTESTO FUNNEL BLACK FRIDAY: questo lead ci ha scritto per primo dal link dell'email del Black Friday e vuole sapere com'e' l'offerta.",
-    ...righeFattiOffertaBlackFriday({ posti: i.posti, scadenza }),
+    ...righeFattiOffertaBlackFriday({ posti: inProroga ? null : i.posti, scadenza }),
   ];
   // Proroga dei lead BF (titolare 30/11/2026): finita per tutti, per lui ancora no.
-  if (scadenza && i.scadenzaPerTutti && i.nowMs > i.scadenzaPerTutti.atMs) {
-    righe.push(`ANCORA IN TEMPO: l'offerta Black Friday per tutti e' finita ${i.scadenzaPerTutti.etichetta}, ma chi e' arrivato dal Black Friday, come questo lead, e' ancora in tempo questa settimana, fino a ${scadenza.etichetta} compreso, perche' sono rimasti dei posti. Puoi dirglielo cosi', anche come leva per fissare la call in questi giorni. Non dire quanti posti restano: non lo sai.`);
+  if (inProroga && scadenza && i.scadenzaPerTutti) {
+    righe.push(`ANCORA IN TEMPO, MA ULTIMI POSTI: l'offerta Black Friday per tutti e' finita ${i.scadenzaPerTutti.etichetta}, ma visto le tante richieste l'abbiamo prolungata fino a ${scadenza.etichetta} compreso per chi e' arrivato dal Black Friday, come questo lead, e abbiamo aggiunto 5 posti: sono gli ultimi 5, quindi deve muoversi. Usalo come leva per fissare la call nei prossimi giorni. Non inventare altri numeri o scadenze.`);
   }
   const call = i.callGiaFissata ?? null;
-  if (i.posti || scadenza) {
-    if (call) righe.push(`URGENZA VERA: per questo lead ${[i.posti ? 'i posti limitati' : null, scadenza ? 'la scadenza' : null].filter(Boolean).join(' e ')} sono fatti veri: puoi usarli per dirgli che conviene non saltare la call che ha gia' fissato, perche' e' li' che blocca il posto con le condizioni del Black Friday. Restano vietati il senso di colpa e qualunque fatto che non sia scritto qui.`);
-    else righe.push(`URGENZA VERA: per questo lead ${[i.posti ? 'i posti limitati' : null, scadenza ? 'la scadenza' : null].filter(Boolean).join(' e ')} sono fatti veri e li puoi usare come leva per fissare la call adesso e non fra qualche settimana, in deroga alla regola generale su fretta e scarsita'. Restano vietati il senso di colpa e qualunque fatto che non sia scritto qui.`);
+  const postiLimitati = !!i.posti || inProroga;
+  if (postiLimitati || scadenza) {
+    if (call) righe.push(`URGENZA VERA: per questo lead ${[postiLimitati ? 'i posti limitati' : null, scadenza ? 'la scadenza' : null].filter(Boolean).join(' e ')} sono fatti veri: puoi usarli per dirgli che conviene non saltare la call che ha gia' fissato, perche' e' li' che blocca il posto con le condizioni del Black Friday. Restano vietati il senso di colpa e qualunque fatto che non sia scritto qui.`);
+    else righe.push(`URGENZA VERA: per questo lead ${[postiLimitati ? 'i posti limitati' : null, scadenza ? 'la scadenza' : null].filter(Boolean).join(' e ')} sono fatti veri e li puoi usare come leva per fissare la call adesso e non fra qualche settimana, in deroga alla regola generale su fretta e scarsita'. Restano vietati il senso di colpa e qualunque fatto che non sia scritto qui.`);
   }
   if (primaDellInizio && !call) {
     righe.push(

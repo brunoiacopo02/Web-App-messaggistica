@@ -34,8 +34,11 @@ describe('proroga dei soli lead Black Friday', () => {
       expect(funnelBlackFridayAttivo({ env: null, nowMs: PRIMO_DIC, scadenzaAtMs: bf.scadenza?.atMs, anticipato })).toBe(true);
     }
     const nota = blackFridayContextNote({ vslLink: VSL, scadenza: bf.scadenza, scadenzaPerTutti: bf.scadenzaPerTutti, posti: 30, nowMs: PRIMO_DIC });
-    expect(nota).toContain('ANCORA IN TEMPO');
-    expect(nota).toContain('fino a sabato 5 dicembre compreso, perche\' sono rimasti dei posti');
+    expect(nota).toContain('ANCORA IN TEMPO, MA ULTIMI POSTI');
+    expect(nota).toContain("prolungata fino a sabato 5 dicembre compreso per chi e' arrivato dal Black Friday");
+    expect(nota).toContain('abbiamo aggiunto 5 posti: sono gli ultimi 5, quindi deve muoversi');
+    expect(nota).not.toContain('Non dire quanti posti restano');
+    expect(nota).not.toContain('solo 30');
     expect(nota).toContain("l'offerta vale fino a sabato 5 dicembre compreso");
     expect(nota).toContain(`VIDEO: il video da mandare dopo che ha fissato e' UNO SOLO, quello dell'offerta Black Friday: ${VSL}`);
   });
