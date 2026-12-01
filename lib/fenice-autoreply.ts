@@ -32,7 +32,7 @@ import { haCongedo, lancioInCorso, marioDopoNotte, risposteRiscaldamento } from 
 import { eseguiTurnoLancio } from './lancio-turno';
 import { congedoDaRevocare } from './lancio-classifica';
 import {
-  lancioStandardDrain, lancioStandardContextNote, linkSviluppatoreContextNote, eventoLancioPassato,
+  lancioStandardDrain, videoLiveDelLancioVale, lancioStandardContextNote, linkSviluppatoreContextNote, eventoLancioPassato,
   bloccaPassaggioLancio, NOTA_LANCIO_NIENTE_PASSAGGIO, TESTO_LANCIO_NIENTE_PASSAGGIO, pulsanteDopoNotteContextNote,
   iscrittoDopoLiveContextNote,
 } from './lancio-followup';
@@ -46,7 +46,7 @@ import { mittenteDiConversazione } from './mittente';
 import { brochureContextNote, ingressoProfessioni, professioniContextNote, professioniVince, richiestaSchedaFuoriFunnel, schedaDaInviare, schedaSubito } from './professioni-nota';
 import { isSlugProfessione, PROVENIENZA_PROFESSIONI } from './professioni';
 import { notaAumentoPrezziPer } from './aumento-prezzi';
-import { blackFridayContextNote, blackFridayVince, funnelBlackFridayAttivo, haAperturaSbagliata, isMarkerBlackFriday, leggiSettingsBlackFriday, notaBlackFridayScaduto, PROVENIENZA_BLACK_FRIDAY, EVENTO_BF_SU_APPUNTAMENTO, type SettingsBlackFriday } from './black-friday';
+import { blackFridayContextNote, blackFridayVince, funnelBlackFridayAttivo, haAperturaSbagliata, leggiSettingsBlackFriday, notaBlackFridayScaduto, testiInboundBlackFridaySpontanei, PROVENIENZA_BLACK_FRIDAY, EVENTO_BF_SU_APPUNTAMENTO, type SettingsBlackFriday } from './black-friday';
 import {
   EVENTO_OFFERTA_BF_EVERGREEN, leggiSettingsOffertaBfEvergreen, notaAppuntamentoConOfferta, offertaBfEvergreenAttiva,
   offertaBfEvergreenContextNote, offertaBfEvergreenVale, videoConferenzaInVsl, type SettingsOffertaBfEvergreen,
@@ -982,7 +982,10 @@ export async function drainMarioReplies(
       // BLACK FRIDAY o col messaggio del link in cronologia, a funnel acceso, con le stesse
       // condizioni di Professioni (niente lancio in corso, niente call GDO da fare). Vince
       // anche su Professioni. Le impostazioni si leggono solo se la chat ne ha il segno.
-      const fraseLinkBlackFriday = rows.some((m) => m.direction === 'in' && isMarkerBlackFriday(m.body));
+      // Solo la frase scritta prima che la nominassimo noi (titolare 01/12/2026, conv 37331):
+      // chi ripete "black friday" dopo il pitch evergreen non e' un lead del Black Friday.
+      const inboundBlackFriday = testiInboundBlackFridaySpontanei(rows);
+      const fraseLinkBlackFriday = inboundBlackFriday.length > 0;
       const segnoBlackFriday = crmFunnelRiga === PROVENIENZA_BLACK_FRIDAY || fraseLinkBlackFriday;
       // Lead delle inserzioni Black Friday (PO 07/11/2026): crm_funnel BLACK FRIDAY senza la
       // frase del link. Il primo messaggio l'abbiamo mandato noi, e il funnel vale da subito
@@ -995,7 +998,7 @@ export async function drainMarioReplies(
           anticipato: ingressoBlackFriday === 'inserzione',
         }),
         crmFunnel: crmFunnelRiga,
-        testiInbound: rows.filter((m) => m.direction === 'in').map((m) => m.body),
+        testiInbound: inboundBlackFriday,
         lancioSlug: lancio.lancio_slug, lancioFase: lancio.lancio_fase,
         gdoAgendaAt, botScheduledAt, gdoAppuntamentoAt,
         now: Date.now(),
@@ -1076,7 +1079,10 @@ export async function drainMarioReplies(
       const eventoPassato = lancioStandard
         ? eventoLancioPassato((await leggiSettingsLancio()).eventoAt, Date.now())
         : true;
-      const videoLive = lancioStandard && eventoPassato ? await leggiVideoLive() : null;
+      // Lead di database ricontattato su una vecchia chat del lancio (titolare 01/12/2026,
+      // conv 17618): la registrazione della live e' la VSL dell'offerta (`vsl-offerta`), che
+      // dal 1/12 resta solo ai lead Black Friday. A lui i quattro vsl-conferenza-*.
+      const videoLive = videoLiveDelLancioVale({ lancioStandard, eventoPassato, chatDatabase }) ? await leggiVideoLive() : null;
       const videoExtra: string[] = videoLive ? [videoLive] : vslBlackFriday ? [vslBlackFriday]
         : offertaEvergreen && vslEvergreen ? [vslEvergreen] : [];
       const linkExtra: string[] = [...videoExtra, ...(gdoVideoUrl ? [gdoVideoUrl] : [])];

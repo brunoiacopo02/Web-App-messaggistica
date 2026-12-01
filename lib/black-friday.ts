@@ -42,6 +42,27 @@ export function isMarkerBlackFriday(t: string | null | undefined): boolean {
 }
 
 /**
+ * I messaggi del lead che lo fanno lead del Black Friday (titolare 01/12/2026, conv 37331):
+ * solo quelli con la frase scritti PRIMA che noi nominassimo il Black Friday o la sua VSL.
+ * Un lead evergreen a cui Mario ha presentato l'offerta e che risponde "non faro' in tempo
+ * per il prezzo black friday" non e' arrivato dal Black Friday: con la proroga dei lead BF
+ * si vedeva dire "per te vale fino a sabato 5 dicembre". Righe in ordine di tempo.
+ */
+export function testiInboundBlackFridaySpontanei(
+  rows: readonly { direction: string; body: string | null }[],
+): string[] {
+  const out: string[] = [];
+  for (const m of rows) {
+    if (m.direction === 'out') {
+      if (isMarkerBlackFriday(m.body) || (m.body ?? '').includes(VSL_OFFERTA_PATH)) break;
+      continue;
+    }
+    if (m.direction === 'in' && isMarkerBlackFriday(m.body)) out.push(m.body ?? '');
+  }
+  return out;
+}
+
+/**
  * Apertura Black Friday (PO 07/11/2026): template proprio, `fenice_apertura_black_friday_v1`,
  * creato su tutti e tre gli account (scripts/crea-template-apertura-black-friday.ts). Il SID
  * dell'account principale sta in `BF_OPENING_TEMPLATE_SID`; gli altri account lo ritrovano
