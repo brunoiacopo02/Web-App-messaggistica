@@ -461,6 +461,16 @@ export function linkSviluppatoreContextNote(i: { videoLiveLink: string | null; e
  * follow-up, o dopo il congedo — ma un congedato non arriva al drain: `shouldReopen`
  * lo tiene chiuso). `restituito` NO: quel lead e' del GDO (ruling C8).
  */
+/**
+ * La registrazione della live (`lancio_video_live_link`, oggi la VSL dell'offerta) si manda
+ * solo alle chat del lancio chiuso con la live gia' fatta, e MAI a un lead di database
+ * ricontattato su una vecchia chat del lancio (titolare 01/12/2026, conv 17618): lui riceve
+ * i quattro vsl-conferenza-* come ogni lead non Black Friday.
+ */
+export function videoLiveDelLancioVale(i: { lancioStandard: boolean; eventoPassato: boolean; chatDatabase: boolean }): boolean {
+  return i.lancioStandard && i.eventoPassato && !i.chatDatabase;
+}
+
 export function lancioStandardDrain(c: { lancio_slug?: string | null; lancio_fase?: string | null }): boolean {
   return !!c.lancio_slug && c.lancio_fase === 'chiuso';
 }

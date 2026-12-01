@@ -1445,7 +1445,14 @@ describe('drainMarioReplies — modalità postino (lead dei GDO)', () => {
       visibleReply: 'Ciao! Come va?', appointmentFixed: false, passToHuman: false, videoWatched: false,
     });
 
-    await drainMarioReplies(supabase, 91, '+391234567890', () => 0);
+    // Prima della fine del Black Friday: dal 1/12 ogni chat non BF ha la nota «scaduta».
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-20T10:00:00Z'));
+    try {
+      await drainMarioReplies(supabase, 91, '+391234567890', () => 0);
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(generateMarioReply).toHaveBeenCalledTimes(1);
     expect(vi.mocked(generateMarioReply).mock.calls[0][1]?.contextNote).toBeUndefined();
@@ -4520,7 +4527,14 @@ describe('drainMarioReplies — funnel Black Friday (PO 06/11/2026)', () => {
     });
     const { supabase } = makeDrainSupabase(riga({ crm_funnel: 'BLACK FRIDAY' }), [FRASE]);
 
-    await drainMarioReplies(supabase, 90, '+391234567890', () => 0, 0);
+    // Prima della fine del Black Friday: dal 1/12 c'e' la nota «OFFERTA BLACK FRIDAY FINITA».
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-20T10:00:00Z'));
+    try {
+      await drainMarioReplies(supabase, 90, '+391234567890', () => 0, 0);
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(notaDelTurno()).not.toContain('BLACK FRIDAY');
   }, 20_000);
