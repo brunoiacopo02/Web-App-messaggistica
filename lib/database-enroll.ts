@@ -43,7 +43,7 @@ import {
   numeriDelGiro, parseSettingsDatabase, scegliVariante, sidDatabaseDaEnv, testoAperturaDatabase, variantiInRotazione,
   type SettingsDatabase, type VarianteDatabase,
   ePool3nr, poolAcceso, quotaPoolSulNumero, sidDatabase3nrDaEnv, type VarianteApertura,
-  scegliVariante3nr, sidDatabase3nrDomandaDaEnv, sidVariante3nr,
+  scegliVariante3nr, sidDatabase3nrDomandaDaEnv, sidVariante3nr, poolAltroNumeroAcceso,
 } from './database-bot';
 
 type Supa = ReturnType<typeof getSupabaseAdmin>;
@@ -188,6 +188,13 @@ export async function enrollDatabaseLead(
   // questo lead, e `wa_number` non cambia mai. Pausa, chat di un GDO, lancio e scarto del
   // bot restano un rifiuto.
   const tutti = settings.riapriTutti && !pool;
+  // Prova del titolare (01/12/2026, fino a `pool_altro_numero_fino`, 5/12/2026): per il pool
+  // prima il numero della chat; se oggi non puo' aprire, il numero HIGH meno carico di
+  // `pool_numeri` con quota per il bucket, e la chat passa li'. Solo la scelta del numero:
+  // le regole della chat (viva, opt-out, senza WhatsApp, pausa, GDO) restano quelle del pool.
+  const altroNumero = !!pool && poolAltroNumeroAcceso(settings, nowMs);
+  // Giro aperto: la chat puo' partire da un numero diverso dal suo.
+  const giroAperto = tutti || altroNumero;
   // Pool (PO 30/11/2026): sono persone che avevano GIA' risposto al bot. Senza una chat
   // trovata non si apre a freddo una chat nuova: e' lo schema che abbassa la qualita'.
   // Pool 3NR (titolare 30/11/2026, "facciamolo lo stesso"): senza chat si apre una chat
@@ -230,7 +237,7 @@ export async function enrollDatabaseLead(
     if (perche) return definitivo(perche);
     // La chat resta sul suo numero: la persona ci ha gia' parlato da li'. Con `riapri_tutti`
     // se quel numero manca o oggi non apre si parte da un numero del giro (vedi sotto).
-    if (!stato.waNumber && !tutti) return definitivo('chat_senza_numero');
+    if (!stato.waNumber && !giroAperto) return definitivo('chat_senza_numero');
     riapri = { conversationId: chat.conversationId, numero: stato.waNumber, stato };
   }
 
@@ -289,8 +296,8 @@ export async function enrollDatabaseLead(
   // Chat riaperta: solo il suo numero, e solo se e' nel giro. Con `riapri_tutti` tutto il
   // giro: il numero della chat passa davanti se oggi puo' aprire, altrimenti il meno carico.
   const eDellaChat = (n: string) => !!riapri?.numero && cifreNumero(n) === cifreNumero(riapri.numero);
-  const giro = riapri && !tutti ? giroCompleto.filter(eDellaChat) : giroCompleto;
-  if (riapri && !tutti && giro.length === 0) return numeroChatNonDisponibile({ scartati: [{ numero: riapri.numero ?? '', motivo: 'fuori_dal_giro' }] });
+  const giro = riapri && !giroAperto ? giroCompleto.filter(eDellaChat) : giroCompleto;
+  if (riapri && !giroAperto && giro.length === 0) return numeroChatNonDisponibile({ scartati: [{ numero: riapri.numero ?? '', motivo: 'fuori_dal_giro' }] });
   for (const [ordine, numero] of giro.entries()) {
     const tettoNumero = tettoDi(tetti, numero);
     if (tettoNumero <= 0) { scartati.push({ numero, motivo: 'tetto_zero' }); continue; }
@@ -322,7 +329,7 @@ export async function enrollDatabaseLead(
     candidati.push({ numero, databaseOggi: db, apertureOggi: aperture, ordine });
   }
   candidati.sort((a, b) => (a.databaseOggi - b.databaseOggi) || (a.apertureOggi - b.apertureOggi) || (a.ordine - b.ordine));
-  if (riapri && tutti) candidati.sort((a, b) => Number(eDellaChat(b.numero)) - Number(eDellaChat(a.numero)));
+  if (riapri && giroAperto) candidati.sort((a, b) => Number(eDellaChat(b.numero)) - Number(eDellaChat(a.numero)));
 
   // Il primo numero da cui almeno una variante in rotazione e' approvata e spedibile.
   let scelto: { numero: string; spedibili: VarianteDatabase[] } | null = null;
@@ -391,8 +398,9 @@ export async function enrollDatabaseLead(
     ...(riapri && (tutti || tre) ? {
       ai_paused_at: null, gdo_agenda_at: null,
       ...(riapri.stato.lancioInCorso ? { lancio_fase: 'chiuso' } : {}),
-      ...(cambiaNumero ? { wa_number: scelto.numero } : {}),
     } : {}),
+    // La chat segue il numero da cui parte l'apertura: e' li' che rispondera'.
+    ...(cambiaNumero ? { wa_number: scelto.numero } : {}),
   });
   if (!firmata) {
     await deps.log('database_intake_rifiutato', 'error', { ...base, motivo: 'database_non_aperto', dettaglio: 'segno_non_scritto', conversationId },
@@ -415,7 +423,7 @@ export async function enrollDatabaseLead(
       // Il segno che separa le aperture del pool da quelle del marketing nei conteggi.
       ...(pool ? { pool } : {}),
       ...(riapri ? { esitoPrima: riapri.stato.botOutcome, ultimoMessaggioPrimaMs: riapri.stato.ultimoMessaggioMs } : {}),
-      ...(cambiaNumero ? { numeroPrima: riapri!.numero } : {}),
+      ...(cambiaNumero ? { numeroDiverso: true, numeroPrima: riapri!.numero } : {}),
       ...(res.ok ? {} : { error: res.error ?? null }),
     },
     res.ok
