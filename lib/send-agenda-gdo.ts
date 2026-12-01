@@ -103,7 +103,7 @@ export async function runSendAgenda(
   // arrivare due messaggi identici al lead che ha solo il telefono offline.
   const { data: precedenti } = await supabase
     .from('conversations')
-    .select('id, gdo_agenda_at, gdo_agenda_esito, gdo_video_url, gdo_video_sent_at')
+    .select('id, gdo_agenda_at, gdo_agenda_esito, gdo_video_url, gdo_video_sent_at, leads(phone_e164)')
     .eq('crm_lead_id', payload.leadId)
     .order('gdo_agenda_at', { ascending: false })
     .limit(1);
@@ -113,10 +113,18 @@ export async function runSendAgenda(
     gdo_agenda_esito: string | null;
     gdo_video_url: string | null;
     gdo_video_sent_at: string | null;
+    leads?: { phone_e164: string | null } | null;
   }[])[0];
+
+  // Il lead ha dato al GDO un altro numero WhatsApp (titolare 01/12/2026): l'agenda va
+  // mandata lì anche se sullo stesso lead ne è partita una pochi minuti fa. La deduplica
+  // protegge dal doppio messaggio sullo STESSO telefono, non deve bloccare il numero nuovo.
+  const telefonoPrecedente = precedente?.leads?.phone_e164 ?? null;
+  const stessoTelefono = !telefonoPrecedente || telefonoPrecedente === phone;
 
   if (
     precedente &&
+    stessoTelefono &&
     isDedupHit({
       lastAgendaAtMs: precedente.gdo_agenda_at ? Date.parse(precedente.gdo_agenda_at) : null,
       lastEsito: precedente.gdo_agenda_esito,
@@ -213,6 +221,13 @@ export async function runSendAgenda(
     .update({ gdo_agenda_esito: esito })
     .eq('id', inviata.conversationId);
 
+  // La chat segue l'agenda: se l'agenda è partita su una chat diversa da quella che il
+  // lead aveva (altro numero), questa diventa l'unica chat del lead. Su `fallito` no: il
+  // numero nuovo non funziona e la chat vecchia resta com'era.
+  if (esito !== 'fallito') {
+    await spostaLeadSullaChatNuova(supabase, payload.leadId, inviata.conversationId);
+  }
+
   await supabase.from('event_log').insert({
     type: 'gdo_agenda_esito',
     payload: {
@@ -224,6 +239,96 @@ export async function runSendAgenda(
   });
 
   return { ok: true, esito, conversationId: inviata.conversationId, sid: inviata.sid, ...(motivo ? { motivo } : {}) };
+}
+
+/**
+ * L'agenda è appena partita su `nuovaId` per il lead CRM `crmLeadId`. Se il lead aveva
+ * altre chat legate (agenda mandata prima a un altro numero), la chat nuova diventa la
+ * sua (titolare 01/12/2026, caso Kesy: appuntamento rimasto sulla chat del numero senza
+ * WhatsApp, promemoria e recap sarebbero andati lì):
+ *  - l'appuntamento (`gdo_appuntamento_at` e quando l'abbiamo saputo) passa sulla chat
+ *    nuova, se lì non c'è già;
+ *  - le chat vecchie si staccano dal lead (`crm_lead_id` a null) e perdono l'appuntamento:
+ *    così CRM → bot (appuntamento, esiti, tentativi) trova solo la chat nuova, e i cron
+ *    (promemoria del giorno prima, solleciti) non scrivono più al numero vecchio;
+ *  - sulle chat vecchie il sollecito dell'agenda risulta già fatto.
+ * Best-effort: l'agenda è già partita, un errore qui non deve cambiare la risposta al CRM.
+ */
+export async function spostaLeadSullaChatNuova(
+  supabase: Supa,
+  crmLeadId: string,
+  nuovaId: number,
+): Promise<{ spostate: number[] }> {
+  try {
+    const { data: altre } = await supabase
+      .from('conversations')
+      .select('id, gdo_appuntamento_at, gdo_appuntamento_set_at, bot_followups_sent')
+      .eq('crm_lead_id', crmLeadId)
+      .neq('id', nuovaId);
+    const vecchie = (altre ?? []) as unknown as {
+      id: number;
+      gdo_appuntamento_at: string | null;
+      gdo_appuntamento_set_at: string | null;
+      bot_followups_sent: number | null;
+    }[];
+    if (vecchie.length === 0) return { spostate: [] };
+
+    // L'appuntamento più recente fra le chat vecchie (per quando ce l'hanno detto).
+    const conAppuntamento = vecchie
+      .filter((v) => v.gdo_appuntamento_at)
+      .sort((a, b) => Date.parse(b.gdo_appuntamento_set_at ?? '') - Date.parse(a.gdo_appuntamento_set_at ?? '') || b.id - a.id)[0];
+
+    let appuntamentoCopiato: string | null = null;
+    if (conAppuntamento) {
+      const { data: nuova } = await supabase
+        .from('conversations')
+        .select('gdo_appuntamento_at')
+        .eq('id', nuovaId)
+        .maybeSingle();
+      if (!(nuova as { gdo_appuntamento_at: string | null } | null)?.gdo_appuntamento_at) {
+        await supabase
+          .from('conversations')
+          .update({
+            gdo_appuntamento_at: conAppuntamento.gdo_appuntamento_at,
+            gdo_appuntamento_set_at: conAppuntamento.gdo_appuntamento_set_at,
+          })
+          .eq('id', nuovaId);
+        appuntamentoCopiato = conAppuntamento.gdo_appuntamento_at;
+      }
+    }
+
+    for (const v of vecchie) {
+      await supabase
+        .from('conversations')
+        .update({
+          crm_lead_id: null,
+          gdo_appuntamento_at: null,
+          gdo_appuntamento_set_at: null,
+          bot_followups_sent: Math.max(v.bot_followups_sent ?? 0, 1),
+        })
+        .eq('id', v.id);
+    }
+
+    await supabase.from('event_log').insert({
+      type: 'gdo_agenda_chat_spostata',
+      payload: {
+        crmLeadId, conversationId: nuovaId,
+        staccate: vecchie.map((v) => ({ id: v.id, gdo_appuntamento_at: v.gdo_appuntamento_at, gdo_appuntamento_set_at: v.gdo_appuntamento_set_at })),
+        appuntamentoCopiato,
+      } as never,
+      message: `[gdo] agenda su un altro numero per il lead ${crmLeadId}: la chat diventa la ${nuovaId}, staccate ${vecchie.map((v) => v.id).join(', ')}${appuntamentoCopiato ? `, appuntamento ${appuntamentoCopiato} spostato` : ''}`,
+      level: 'info',
+    });
+    return { spostate: vecchie.map((v) => v.id) };
+  } catch (e) {
+    await supabase.from('event_log').insert({
+      type: 'gdo_agenda_chat_spostata_errore',
+      payload: { crmLeadId, conversationId: nuovaId, error: e instanceof Error ? e.message : String(e) } as never,
+      message: `[gdo] spostamento della chat del lead ${crmLeadId} sulla ${nuovaId} non riuscito`,
+      level: 'error',
+    });
+    return { spostate: [] };
+  }
 }
 
 /**
