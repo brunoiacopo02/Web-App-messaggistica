@@ -49,6 +49,7 @@ import {
   aggiornaStatoVideo, assegnaBraccioVideo, contaLinkVideo, creaLinkVideo, leggiConfigTestVideo, leggiStatoVideoTest,
   logVideoTest, prenotaPrimoInvio, MAX_LINK_PER_CHAT, type StatoVideoTest,
 } from './test-video-orario-io';
+import { notaInviato, notaNonVisto, notaProgrammato, notaVideoAlleConferme, notaVisto } from './test-video-orario-note';
 import { alertUnaVolta } from './alert-una-volta';
 import type { LancioInfo } from './lancio-crm';
 import { mittenteDiConversazione } from './mittente';
@@ -1501,7 +1502,13 @@ export async function drainMarioReplies(
       );
       // Test video all'orario scelto: nei turni dopo la domanda il modello sa che il video
       // non e' ancora partito (o quando e' partito) e come segnalare il quando del lead.
-      const giroVideo = statoVideo?.braccio === 'test' && !postino ? statoGiro(statoVideo) : null;
+      // Perimetro (titolare 03/12/2026): mai sulle chat con un'agenda GDO (`gdo_agenda_at`),
+      // dove gira l'altro test (holdout del riscaldamento, che usa la stessa colonna). I due
+      // test restano separati anche se l'agenda arriva DOPO il fissaggio del bot: da li' il
+      // test video tace. `gdo_appuntamento_at` da solo NON basta a dire GDO: sulle call del
+      // bot lo scrive il CRM quando le Conferme spostano la data (45 casi su 1.019 a nov.).
+      const chatDelGdo = agendaGdo;
+      const giroVideo = statoVideo?.braccio === 'test' && !postino && !chatDelGdo ? statoGiro(statoVideo) : null;
       const notaVideoTest = giroVideo
         ? notaPerIlModello({
           stato: giroVideo,
@@ -1991,11 +1998,13 @@ export async function drainMarioReplies(
       const videoNelleBolle = parts.some((p) => containsVideoLink(p, linkExtra));
 
       // ── Test «video all'orario scelto» (titolare 03/12/2026, lib/test-video-orario.ts) ──
+      // Note per le Conferme (lib/test-video-orario-note.ts): partono DOPO le bolle al lead.
+      const noteVideo: { testo: string; unaVolta?: string }[] = [];
       // 1) Turno dell'appuntamento fissato dal bot: braccio assegnato e registrato PRIMA di
       //    toccare il testo; nel braccio test il video lascia il posto alla domanda.
       if (
         cfgVideo && fissatoNelTurno && !videoGiaInviato && !statoVideo?.braccio
-        && !!crmLeadId && !postino && !agendaGdo && !lancioStandard && !lancio.lancio_slug
+        && !!crmLeadId && !postino && !chatDelGdo && !lancioStandard && !lancio.lancio_slug
         && !vinceBlackFriday && !offertaEvergreen && !videoLive
         && testApertoANuove(cfgVideo, Date.now()) && bloccoTrasformabile(parts)
       ) {
@@ -2017,7 +2026,7 @@ export async function drainMarioReplies(
             await logVideoTest(supabase, 'video_test_domanda_non_scritta', conversationId, { crmLeadId }, 'domanda non registrata: uscito il blocco di sempre', 'error');
           }
         }
-      } else if (statoVideo?.braccio === 'test' && statoVideo.domandaAt && !postino) {
+      } else if (statoVideo?.braccio === 'test' && statoVideo.domandaAt && !postino && !chatDelGdo) {
         // 2) Turni dopo la domanda: il quando del lead (tag), o un link grezzo del modello.
         const cfgV = cfgVideo ?? parseTestVideo(null);
         const nowV = Date.now();
@@ -2045,6 +2054,7 @@ export async function drainMarioReplies(
           })) {
             parts = [...parts, testoProgrammato(piano.invioMs, nowV, cfgV.scadenzaOre, piano.motivo)];
             statoVideo = { ...statoVideo, invioAt: invioIso };
+            noteVideo.push({ testo: notaProgrammato(piano.invioMs, piano.motivo ? 'lead_aggiustato' : 'lead') });
             await logVideoTest(supabase, 'video_test_programmato', conversationId, {
               crmLeadId, invioAt: invioIso, richiesto: quando && typeof quando === 'object' ? quando.iso : null, motivo: piano.motivo,
             }, `link programmato per ${invioIso}${piano.motivo ? ` (aggiustato: ${piano.motivo})` : ''}`);
@@ -2071,6 +2081,7 @@ export async function drainMarioReplies(
               await aggiornaStatoVideo(supabase, conversationId, { video_test_invio_origine: linkGrezzo && !quando ? 'modello' : 'subito' });
               statoVideo = { ...statoVideo, inviatoAt: new Date(nowV).toISOString() };
             }
+            noteVideo.push({ testo: notaInviato(nowV, link.scadeMs, false) });
             await logVideoTest(supabase, primo ? 'video_test_inviato' : 'video_test_rinviato', conversationId, {
               crmLeadId, token: link.token, scadeAt: new Date(link.scadeMs).toISOString(), da: 'chat', modello: !!linkGrezzo,
             }, primo ? 'link a scadenza inviato in chat' : 'link a scadenza rimandato in chat');
@@ -2081,6 +2092,16 @@ export async function drainMarioReplies(
               crmLeadId, motivo: !destinazione ? 'destinazione_mancante' : gia >= MAX_LINK_PER_CHAT ? 'tetto_link' : 'link_non_creato',
             }, 'richiesta di link non soddisfatta', 'warn');
           }
+        }
+      }
+      // Stato del video per le Conferme, braccio test: il lead dice di averlo visto (FATTO,
+      // stessa conferma che scrive gdo_video_watched_at) o dice che non l'ha visto / non lo
+      // vedra' (tag [VIDEO_NO|...] del modello). Una volta per chat ciascuna.
+      if (statoVideo?.braccio === 'test' && statoVideo.domandaAt && !postino && !chatDelGdo) {
+        if (videoConfermato && statoVideo.inviatoAt) {
+          noteVideo.push({ testo: notaVisto(Date.now(), 'chat', inboundBody.trim() || null), unaVolta: 'si' });
+        } else if (result.videoNo) {
+          noteVideo.push({ testo: notaNonVisto(result.videoNo), unaVolta: 'no_detto' });
         }
       }
       let recapUscito = false;
@@ -2117,6 +2138,9 @@ export async function drainMarioReplies(
         await supabase.from('conversations')
           .update({ last_message_at: new Date().toISOString() })
           .eq('id', conversationId);
+      }
+      for (const n of noteVideo) {
+        await notaVideoAlleConferme(supabase, { conversationId, crmLeadId, testo: n.testo, unaVolta: n.unaVolta });
       }
 
       // Scheda del corso (spec §3) non ancora partita (di solito parte subito, qui sopra):

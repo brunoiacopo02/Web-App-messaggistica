@@ -24,6 +24,7 @@ import {
   testApertoANuove,
   testoDomanda,
   testoProgrammato,
+  testoRipiego,
   tokenValido,
   urlLinkVideo,
   LINK_TOKEN_RE,
@@ -254,6 +255,18 @@ describe('testi', () => {
     expect(b1).toBe(`Ciao Luca! *Ecco il video da guardare prima della videochiamata*, dura 20 minuti 👉 ${url}`);
     expect(b2).toBe("Il link resta attivo fino a domani alle 00:00. Quando l'hai visto scrivimi FATTO qui, così lo segno");
     expect(bolleLink(url, roma('2026-12-03T18:00'), roma('2026-12-03T21:00'), null)[1]).toContain('fino alle 21:00');
+  });
+  it('ripiego: UN messaggio (nessun a capo) stile sollecito video, col link a scadenza e Noemi', () => {
+    const url = urlLinkVideo('Abcdefghjk23', 'https://x.example');
+    const t = testoRipiego(url, roma('2026-12-03T21:00'), roma('2026-12-04T00:00'), 'Luca');
+    expect(t).not.toContain('\n');
+    expect(t.startsWith('Ciao Luca, ti scrivo per il video del tuo appuntamento 🙂')).toBe(true);
+    expect(t).toContain(`👉 ${url} `);
+    expect(t).toContain('Il link resta attivo fino a domani alle 00:00, poi scade.');
+    expect(t).toMatch(/scrivimi FATTO qui, così lo segno/);
+    expect(t).toContain('ti chiama Noemi');
+    expect(t).not.toMatch(/[—–]/);
+    expect(testoRipiego(url, roma('2026-12-03T18:00'), roma('2026-12-03T21:00'), null).startsWith('Ciao, ti scrivo')).toBe(true);
   });
   it('la nota al modello cambia con lo stato, e vieta i link scritti a mano', () => {
     for (const stato of ['domanda', 'programmato', 'inviato'] as const) {

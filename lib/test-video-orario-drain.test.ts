@@ -32,6 +32,7 @@ vi.mock('./offerta-bf-evergreen', async (orig) => ({
 
 import { drainMarioReplies } from './fenice-autoreply';
 import { generateMarioReply } from './mario';
+import { inviaNotaAlCrm } from './bot-outcome';
 import { computeBookingDays } from './booking-slots';
 import { romeOffset } from './rome-time';
 import { braccioVideo, testoDomanda } from './test-video-orario';
@@ -191,7 +192,9 @@ describe('test video all\'orario scelto — turno dell\'appuntamento fissato dal
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(ADESSO);
     vi.stubEnv('TWILIO_WHATSAPP_NUMBER_FENICE', 'whatsapp:+390000000000');
+    vi.stubEnv('BOT_WEBHOOK_SECRET', 'segreto');
     vi.mocked(generateMarioReply).mockReset();
+    vi.mocked(inviaNotaAlCrm).mockClear();
     _azzeraCacheTestVideo();
   });
   afterEach(() => {
@@ -264,6 +267,7 @@ describe('test video all\'orario scelto — turno dell\'appuntamento fissato dal
     await drainMarioReplies(supabase, id, '+391234567890', () => 0);
     expect(riga.video_test_braccio).toBeUndefined();
     expect(calls.events.some((e) => String(e.type).startsWith('video_test'))).toBe(false);
+    expect(vi.mocked(inviaNotaAlCrm)).not.toHaveBeenCalled();
   }, 30_000);
 });
 
@@ -272,7 +276,9 @@ describe('test video all\'orario scelto — turni dopo la domanda (braccio test)
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(ADESSO);
     vi.stubEnv('TWILIO_WHATSAPP_NUMBER_FENICE', 'whatsapp:+390000000000');
+    vi.stubEnv('BOT_WEBHOOK_SECRET', 'segreto');
     vi.mocked(generateMarioReply).mockReset();
+    vi.mocked(inviaNotaAlCrm).mockClear();
     _azzeraCacheTestVideo();
   });
   afterEach(() => {
@@ -305,6 +311,9 @@ describe('test video all\'orario scelto — turni dopo la domanda (braccio test)
     expect(Date.parse(String(riga.video_test_invio_at))).toBe(Date.parse('2026-12-03T21:00:00+01:00'));
     expect(riga.video_test_invio_origine).toBe('lead');
     expect(riga.video_test_inviato_at).toBeNull();
+    // Le Conferme sanno a che ora arriva e quando chiamare.
+    const note = vi.mocked(inviaNotaAlCrm).mock.calls.map((c) => c[3]);
+    expect(note).toEqual(["🎬 VIDEO PROGRAMMATO — lo riceve gio 3/12 alle 21:00 (all'orario scelto da lui), chiamare dopo le 21:20 per verificare che l'abbia visto"]);
     // Il modello ha ricevuto la nota del test.
     const opts = vi.mocked(generateMarioReply).mock.calls[0][1] as { contextNote?: string };
     expect(opts.contextNote).toContain('VIDEO PRIMA DELLA CALL');
@@ -325,6 +334,9 @@ describe('test video all\'orario scelto — turni dopo la domanda (braccio test)
     expect(calls.videoLink[0]).toMatchObject({ destinazione: VIDEO, conversation_id: id });
     expect(Date.parse(calls.videoLink[0].scade_at) - Date.parse(calls.videoLink[0].creato_at)).toBe(3 * 3600_000);
     expect(riga.video_test_inviato_at).toBeTruthy();
+    expect(vi.mocked(inviaNotaAlCrm).mock.calls.map((c) => c[3])).toEqual([
+      "🎬 VIDEO INVIATO — gio 3/12 alle 18:00 (link attivo fino alle 21:00), chiamare dopo le 18:20 per verificare che l'abbia visto",
+    ]);
   }, 30_000);
 
   it('il modello scrive lui il conferenza: parte il link a scadenza al suo posto', async () => {
@@ -348,5 +360,41 @@ describe('test video all\'orario scelto — turni dopo la domanda (braccio test)
     expect(inviati(calls)).toEqual(['Dai 1.000 ai 3.000 euro, in call vedete il tuo caso.']);
     expect(riga.video_test_invio_at).toBeNull();
     expect(calls.videoLink).toHaveLength(0);
+  }, 30_000);
+
+  it('arriva un\'agenda GDO dopo il fissaggio: il test video tace (niente nota, niente link)', async () => {
+    const { id, supabase, calls, riga } = chatInDomanda('adesso');
+    riga.gdo_agenda_at = '2026-12-03T16:55:00Z';
+    riga.gdo_video_url = VIDEO;
+    vi.mocked(generateMarioReply).mockResolvedValueOnce({
+      visibleReply: 'Ok!', appointmentFixed: false, passToHuman: false, videoWatched: false, videoQuando: 'subito',
+    } as any);
+    await drainMarioReplies(supabase, id, '+391234567890', () => 0);
+    const opts = vi.mocked(generateMarioReply).mock.calls[0][1] as { contextNote?: string };
+    expect(opts.contextNote ?? '').not.toContain('VIDEO PRIMA DELLA CALL');
+    expect(calls.videoLink).toHaveLength(0);
+    expect(riga.video_test_inviato_at).toBeNull();
+    expect(calls.events.some((e) => String(e.type).startsWith('video_test'))).toBe(false);
+  }, 30_000);
+
+  it("dopo l'invio il lead scrive FATTO: «✅ VIDEO SÌ» alle Conferme, una volta sola", async () => {
+    const { id, supabase, riga } = chatInDomanda('fatto');
+    riga.video_test_inviato_at = '2026-12-03T16:00:00Z';
+    riga.video_test_invio_at = '2026-12-03T16:00:00Z';
+    vi.mocked(generateMarioReply).mockResolvedValueOnce({
+      visibleReply: 'Grazie!', appointmentFixed: false, passToHuman: false, videoWatched: true,
+    });
+    await drainMarioReplies(supabase, id, '+391234567890', () => 0);
+    expect(vi.mocked(inviaNotaAlCrm).mock.calls.map((c) => c[3])).toEqual(['✅ VIDEO SÌ — visto alle 18:00 di gio 3/12 (ha scritto in chat «fatto»)']);
+  }, 30_000);
+
+  it("il lead dice che non lo guarderà: «❌ VIDEO NO» con la sua frase", async () => {
+    const { id, supabase } = chatInDomanda('il video non lo guardo, non ho tempo');
+    vi.mocked(generateMarioReply).mockResolvedValueOnce({
+      visibleReply: 'Capito, in call ti spieghiamo tutto noi.', appointmentFixed: false, passToHuman: false, videoWatched: false,
+      videoNo: 'il video non lo guardo, non ho tempo',
+    } as any);
+    await drainMarioReplies(supabase, id, '+391234567890', () => 0);
+    expect(vi.mocked(inviaNotaAlCrm).mock.calls.map((c) => c[3])).toEqual(['❌ VIDEO NO — ha scritto in chat: «il video non lo guardo, non ho tempo»']);
   }, 30_000);
 });

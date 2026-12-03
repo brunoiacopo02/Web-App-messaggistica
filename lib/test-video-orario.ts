@@ -201,6 +201,21 @@ export function bolleLink(link: string, invioMs: number, scadeMs: number, nome: 
   ];
 }
 
+/**
+ * Ripiego del cron quando il lead non ha risposto alla domanda (titolare 03/12/2026): un
+ * UNICO messaggio (anti-ban) nello stile del sollecito video di oggi
+ * (`fenice_sollecito_video_gdo_v1/v2`, scripts/create-sollecito-video-templates.mjs: «ti
+ * ricordo il video… 20 minuti… FATTO… Noemi… richiamala»), con dentro il link a scadenza.
+ * Nessun a capo: e' una bolla sola.
+ */
+export function testoRipiego(link: string, invioMs: number, scadeMs: number, nome: string | null): string {
+  const saluto = nome ? `Ciao ${nome}` : 'Ciao';
+  const scade = romeDayKey(new Date(scadeMs)) === romeDayKey(new Date(invioMs))
+    ? `fino alle ${oraRoma(new Date(scadeMs))}`
+    : `fino a ${giornoRelativo(scadeMs, invioMs)} alle ${oraRoma(new Date(scadeMs))}`;
+  return `${saluto}, ti scrivo per il video del tuo appuntamento 🙂 te lo mando adesso così non resti senza: sono 20 minuti e servono per arrivare preparato alla call 👉 ${link} Il link resta attivo ${scade}, poi scade. Quando l'hai visto scrivimi FATTO qui, così lo segno. Ti ricordo anche che prima della call ti chiama Noemi, una collega, da un cellulare: è il passaggio che conferma l'appuntamento, se ti scappa la chiamata richiamala pure su quel numero`;
+}
+
 /** Nota per il modello nei turni dopo la domanda (contextNote, mai lo script di vendita). */
 export function notaPerIlModello(i: {
   stato: 'domanda' | 'programmato' | 'inviato';
@@ -212,12 +227,13 @@ export function notaPerIlModello(i: {
   const call = i.callMs ? ` La sua videochiamata è ${giornoRoma(new Date(i.callMs))} alle ${oraRoma(new Date(i.callMs))}.` : '';
   const tag = 'Il tag è [VIDEO_QUANDO|<data e ora ISO 8601 con fuso>] oppure [VIDEO_QUANDO|SUBITO].';
   const regolaLink = "Non scrivere MAI tu un link al video e non dire tu a che ora parte: la conferma con l'orario giusto e il link li aggiunge il sistema in coda al tuo messaggio.";
+  const regolaNo = "Se il lead ti dice chiaramente che il video non l'ha visto o che non lo guarderà, aggiungi in fondo [VIDEO_NO|<le sue parole>] (il lead non lo vede) e continua come faresti di solito.";
   if (i.stato === 'inviato') {
     const scade = i.scadeMs ? `, il link vale fino alle ${oraRoma(new Date(i.scadeMs))} di ${giornoRoma(new Date(i.scadeMs))}` : '';
     return [
       `VIDEO PRIMA DELLA CALL: il video gli è già arrivato${scade} (il link scade ${oreLeggibili(i.scadenzaOre)} dopo l'invio).${call}`,
       'Se ti dice che il link è scaduto o non si apre, o ti chiede di rimandarglielo, scrivi una riga gentile senza link e chiudi con [VIDEO_QUANDO|SUBITO]; se ti dice un momento preciso più avanti, metti quello nel tag.',
-      tag, regolaLink,
+      tag, regolaLink, regolaNo,
     ].join(' ');
   }
   if (i.stato === 'programmato') {
@@ -225,14 +241,14 @@ export function notaPerIlModello(i: {
     return [
       `VIDEO PRIMA DELLA CALL: il video NON gli è ancora arrivato, gliel'abbiamo programmato.${quando}${call}`,
       "Se ti chiede di averlo adesso, chiudi con [VIDEO_QUANDO|SUBITO]; se vuole cambiare orario, metti il nuovo orario nel tag. Se no non parlarne.",
-      tag, regolaLink,
+      tag, regolaLink, regolaNo,
     ].join(' ');
   }
   return [
     `VIDEO PRIMA DELLA CALL: il video NON gli è ancora arrivato. Nel tuo ultimo messaggio gli hai chiesto quando può guardarlo, perché il link scade ${oreLeggibili(i.scadenzaOre)} dopo l'invio.${call}`,
     'Se nel suo messaggio ti dice quando lo guarda, anche a modo suo ("stasera dopo cena", "domani mattina", "dopo le 21", "verso le 6"), chiudi con il tag e l\'orario che ha detto lui, calcolato dall\'ora di adesso. Se è vago prendi l\'inizio di quel momento: stamattina o domani mattina 9:00, pausa pranzo 13:00, pomeriggio 15:00, stasera 20:30, dopo cena 21:00.',
     'Se ti dice adesso, subito, ora, "mandalo pure", o comunque lo vuole vedere ora, chiudi con [VIDEO_QUANDO|SUBITO].',
-    tag, regolaLink,
+    tag, regolaLink, regolaNo,
     'Se oltre al quando ti scrive altro, rispondi a quello in una riga; se non c\'è altro, scrivi solo il tag, senza testo. Se non ti dice quando, non rifare la domanda e non insistere: rispondi a quello che ti scrive, il video glielo mandiamo comunque.',
   ].join(' ');
 }

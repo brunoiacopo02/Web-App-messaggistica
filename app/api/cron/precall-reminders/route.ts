@@ -232,6 +232,15 @@ async function promemoriaBot(supabase: Supa, now: number): Promise<EsitoRamo> {
         continue;
       }
 
+      // Test video all'orario scelto: video non ancora partito e nessuna variante «senza
+      // video» configurata (REMINDER_24H_NOVIDEO_TEMPLATE_SID assente in Production al
+      // 03/12/2026): il T-24h standard chiederebbe «hai già visto il video che ti ho
+      // mandato?» di un video che non ha. Si salta il T-24h (resta il T-3h): il lead
+      // riceve comunque il video all'orario che ha scelto.
+      if (kind === 'r24' && !novideoSid && videoTestNonInviato.has(c.id as number)) {
+        skipped++;
+        continue;
+      }
       let sid = sid3;
       if (kind === 'r24') {
         // Due segnali che il lead ha già visto il video (Task 6): il tag

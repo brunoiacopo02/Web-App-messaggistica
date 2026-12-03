@@ -104,6 +104,9 @@ export type MarioResult = {
   /** Test «video all'orario scelto» (lib/test-video-orario.ts): quando il lead vuole il
    *  link del video, dal tag `[VIDEO_QUANDO|<ISO>|SUBITO]`. Lo usa solo il braccio test. */
   videoQuando?: VideoQuando;
+  /** Test video: il lead dice che il video non l'ha visto o non lo vedra' (tag
+   *  `[VIDEO_NO|<sue parole>]`), per la nota «❌ VIDEO NO» alle Conferme. */
+  videoNo?: string;
 };
 
 const ESITO_RE = /\[ESITO:(APPUNTAMENTO|RICHIAMO|SCARTO|INTERROTTO)\|([^\]]*)\]/i;
@@ -161,6 +164,7 @@ export function parseMarioReply(raw: string): MarioResult {
 
   const spostaAt = [...raw.matchAll(SPOSTA_RE)].map((m) => (m[1] ?? '').trim())[0];
   const videoQuando = leggiVideoQuando(raw);
+  const videoNo = [...raw.matchAll(/\[VIDEO_NO\|([^\]]*)\]/gi)].map((m) => (m[1] ?? '').trim()).find(Boolean);
 
   const visibleReply = sanitizeOutbound(
     raw
@@ -173,6 +177,7 @@ export function parseMarioReply(raw: string): MarioResult {
       .replace(RISCALDAMENTO_RE, '')
       .replace(SPOSTA_RE, '')
       .replace(/\[VIDEO_QUANDO\|[^\]]*\]/gi, '')
+      .replace(/\[VIDEO_NO\|[^\]]*\]/gi, '')
       .trim(),
   );
 
@@ -190,6 +195,7 @@ export function parseMarioReply(raw: string): MarioResult {
     schedaNonValida,
     ...(spostaAt !== undefined ? { spostaAt } : {}),
     ...(videoQuando !== undefined ? { videoQuando } : {}),
+    ...(videoNo ? { videoNo } : {}),
   };
 }
 

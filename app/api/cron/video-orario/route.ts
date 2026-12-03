@@ -10,6 +10,7 @@ import {
   decisioneCron,
   finestraFino,
   pianificaFallback,
+  testoRipiego,
 } from '@/lib/test-video-orario';
 import {
   COLONNE_STATO,
@@ -19,6 +20,13 @@ import {
   logVideoTest,
   prenotaPrimoInvio,
 } from '@/lib/test-video-orario-io';
+import {
+  notaInviato,
+  notaNonAperto,
+  notaNonInviato,
+  notaProgrammato,
+  notaVideoAlleConferme,
+} from '@/lib/test-video-orario-note';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,7 +39,10 @@ export const maxDuration = 120;
 //     dentro la finestra di 24h e prima della call);
 //  2. invio: il link a scadenza parte all'orario programmato, in testo libero (nessun
 //     template approvato ha il link variabile: fuori finestra NON si manda, si segnala).
-// Un messaggio per chat, una volta: niente solleciti (policy anti-ban).
+//     Orario scelto dal lead: le due bolle approvate (link + FATTO). Ripiego: UN solo
+//     messaggio nello stile del sollecito video di oggi, col link dentro (`testoRipiego`).
+// Un invio per chat, una volta: niente solleciti a catena (policy anti-ban).
+// Mai sulle chat con un'agenda GDO (dove gira l'holdout del riscaldamento).
 // Gira anche a test spento: le chat gia' nel braccio test aspettano un link promesso.
 
 function authorized(req: NextRequest): boolean {
@@ -50,6 +61,7 @@ type Riga = {
   wa_number: string | null;
   last_inbound_at: string | null;
   last_inbound_number: string | null;
+  gdo_agenda_at: string | null;
   video_test_braccio: string | null;
   video_test_link: string | null;
   video_test_domanda_at: string | null;
@@ -59,7 +71,7 @@ type Riga = {
   leads?: { phone_e164?: string | null; first_name?: string | null } | null;
 };
 
-const COLONNE = `id, crm_lead_id, bot_scheduled_at, ai_paused_at, wa_number, last_inbound_at, last_inbound_number, ${COLONNE_STATO}, video_test_invio_origine, leads(phone_e164, first_name)`;
+const COLONNE = `id, crm_lead_id, bot_scheduled_at, ai_paused_at, wa_number, last_inbound_at, last_inbound_number, gdo_agenda_at, ${COLONNE_STATO}, video_test_invio_origine, leads(phone_e164, first_name)`;
 
 export async function GET(req: NextRequest) {
   if (!authorized(req)) return new NextResponse('unauthorized', { status: 401 });
@@ -114,6 +126,7 @@ export async function GET(req: NextRequest) {
       await aggiornaStatoVideo(db, c.id, { video_test_invio_origine: 'saltato_nessun_orario' });
       await logVideoTest(db, 'video_test_saltato', c.id, { crmLeadId: c.crm_lead_id, motivo: 'nessun_orario' },
         'nessun orario utile per il ripiego (finestra 24h chiusa o call troppo vicina): link NON inviato', 'error');
+      await notaVideoAlleConferme(db, { conversationId: c.id, crmLeadId: c.crm_lead_id, testo: notaNonInviato('nessun_orario'), unaVolta: 'no' });
       saltati++;
       continue;
     }
@@ -122,6 +135,10 @@ export async function GET(req: NextRequest) {
       await logVideoTest(db, 'video_test_ripiego', c.id, { crmLeadId: c.crm_lead_id, invioAt: invioIso },
         `nessuna risposta alla domanda: link programmato per ${invioIso}`);
       programmate.push({ ...c, video_test_invio_at: invioIso, video_test_invio_origine: 'ripiego' });
+      // Invio piu' avanti (di notte → mattina): le Conferme sanno gia' a che ora arriva.
+      if (quando > nowMs + 10 * 60_000) {
+        await notaVideoAlleConferme(db, { conversationId: c.id, crmLeadId: c.crm_lead_id, testo: notaProgrammato(quando, 'ripiego') });
+      }
       ripieghi++;
     }
   }
@@ -131,6 +148,13 @@ export async function GET(req: NextRequest) {
     const invioMs = Date.parse(c.video_test_invio_at ?? '');
     if (!Number.isFinite(invioMs)) continue;
     if (c.ai_paused_at) continue; // chat in mano a una persona: veto assoluto
+    if (c.gdo_agenda_at) {
+      // Arrivata un'agenda GDO dopo il fissaggio: la chat e' del GDO (e del suo test).
+      await aggiornaStatoVideo(db, c.id, { video_test_invio_origine: 'saltato_agenda_gdo' });
+      await logVideoTest(db, 'video_test_saltato', c.id, { crmLeadId: c.crm_lead_id, motivo: 'agenda_gdo' }, 'chat passata a un GDO: link NON inviato dal test');
+      saltati++;
+      continue;
+    }
     const from = mittenteDiConversazione(c);
     const ultimo = ultimoInboundSulNumero(c.last_inbound_at, c.last_inbound_number, from);
     const callMs = c.bot_scheduled_at ? Date.parse(c.bot_scheduled_at) : null;
@@ -147,6 +171,7 @@ export async function GET(req: NextRequest) {
         decisione === 'finestra_chiusa'
           ? 'finestra di 24h chiusa all\'orario scelto: link NON inviato (manca un template col link variabile)'
           : 'call passata o troppo vicina: link NON inviato', decisione === 'finestra_chiusa' ? 'error' : 'warn');
+      await notaVideoAlleConferme(db, { conversationId: c.id, crmLeadId: c.crm_lead_id, testo: notaNonInviato(decisione), unaVolta: 'no' });
       saltati++;
       continue;
     }
@@ -173,7 +198,10 @@ export async function GET(req: NextRequest) {
       await aggiornaStatoVideo(db, c.id, { video_test_inviato_at: null });
       continue;
     }
-    const bolle = bolleLink(link.url, nowMs, link.scadeMs, firstNameOf(c.leads?.first_name ?? null));
+    const nome = firstNameOf(c.leads?.first_name ?? null);
+    const bolle = c.video_test_invio_origine === 'ripiego'
+      ? [testoRipiego(link.url, nowMs, link.scadeMs, nome)]
+      : bolleLink(link.url, nowMs, link.scadeMs, nome);
     let spedite = 0;
     try {
       for (let i = 0; i < bolle.length; i++) {
@@ -189,6 +217,10 @@ export async function GET(req: NextRequest) {
       await logVideoTest(db, 'video_test_inviato', c.id, {
         crmLeadId: c.crm_lead_id, token: link.token, scadeAt: new Date(link.scadeMs).toISOString(), da: 'cron', origine: c.video_test_invio_origine,
       }, `link a scadenza inviato all'orario programmato (${c.video_test_invio_origine})`);
+      await notaVideoAlleConferme(db, {
+        conversationId: c.id, crmLeadId: c.crm_lead_id,
+        testo: notaInviato(nowMs, link.scadeMs, c.video_test_invio_origine === 'ripiego'),
+      });
       inviati++;
     } catch (err) {
       const m = err instanceof Error ? err.message : 'errore';
@@ -201,5 +233,29 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, ripieghi, inviati, saltati });
+  // 3. Link scaduto senza apertura e senza FATTO: «❌ VIDEO NO (non aperto)» alle Conferme.
+  let nonAperti = 0;
+  const { data: inviatiRighe } = await db.from('conversations')
+    .select('id, crm_lead_id, gdo_video_watched_at, gdo_agenda_at')
+    .eq('video_test_braccio', 'test')
+    .not('video_test_inviato_at', 'is', null)
+    .is('gdo_video_watched_at', null)
+    .gte('video_test_inviato_at', new Date(nowMs - 4 * 86400_000).toISOString())
+    .limit(500);
+  const ids = ((inviatiRighe ?? []) as { id: number; gdo_agenda_at: string | null }[]).filter((r) => !r.gdo_agenda_at).map((r) => r.id);
+  if (ids.length > 0) {
+    const { data: links } = await db.from('video_link').select('conversation_id, scade_at, aperto_at').in('conversation_id', ids);
+    const perConv = new Map<number, { scade_at: string; aperto_at: string | null }[]>();
+    for (const l of (links ?? []) as { conversation_id: number; scade_at: string; aperto_at: string | null }[]) {
+      perConv.set(l.conversation_id, [...(perConv.get(l.conversation_id) ?? []), l]);
+    }
+    for (const r of (inviatiRighe ?? []) as { id: number; crm_lead_id: string | null }[]) {
+      const lista = perConv.get(r.id) ?? [];
+      if (lista.length === 0 || lista.some((l) => l.aperto_at || Date.parse(l.scade_at) > nowMs)) continue;
+      const ultimaScadenza = Math.max(...lista.map((l) => Date.parse(l.scade_at)));
+      if (await notaVideoAlleConferme(db, { conversationId: r.id, crmLeadId: r.crm_lead_id, testo: notaNonAperto(ultimaScadenza), unaVolta: 'no' })) nonAperti++;
+    }
+  }
+
+  return NextResponse.json({ ok: true, ripieghi, inviati, saltati, nonAperti });
 }

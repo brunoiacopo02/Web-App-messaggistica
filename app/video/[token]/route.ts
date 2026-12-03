@@ -9,6 +9,7 @@ import {
   tokenValido,
 } from '@/lib/test-video-orario';
 import { leggiConfigTestVideo } from '@/lib/test-video-orario-io';
+import { notaVideoAlleConferme, notaVisto } from '@/lib/test-video-orario-note';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -92,6 +93,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
           payload: { conversationId: riga.conversation_id, token } as never,
           message: `[test-video] conv ${riga.conversation_id}: il lead ha aperto il link del video`,
           level: 'info',
+        });
+        // Le Conferme: «✅ VIDEO SÌ» (una volta per chat, anche se poi scrive FATTO).
+        const { data: conv } = await supabase.from('conversations').select('crm_lead_id').eq('id', riga.conversation_id).maybeSingle();
+        await notaVideoAlleConferme(supabase, {
+          conversationId: riga.conversation_id,
+          crmLeadId: (conv as { crm_lead_id?: string | null } | null)?.crm_lead_id ?? null,
+          testo: notaVisto(nowMs, 'link'),
+          unaVolta: 'si',
         });
       }
     } catch { /* il redirect parte comunque */ }
