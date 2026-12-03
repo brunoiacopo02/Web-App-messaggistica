@@ -75,6 +75,84 @@ export function giudiceDisdetteAcceso(env: Record<string, string | undefined> = 
   return (env.GIUDICE_DISDETTE_ENABLED ?? '').trim() !== '0';
 }
 
+/**
+ * IL PERIMETRO NUOVO (titolare 03/12/2026: «estendi il giudice delle disdette a tutti gli
+ * appuntamenti con l'etichetta; tra una settimana controlliamo e se non sbaglia poi li
+ * scartiamo»).
+ *
+ * Perimetro vecchio = lead dei GDO dove il bot fa il postino (`noteOnly`): lì il giudice
+ * scarta in automatico e NON cambia niente. Perimetro nuovo = le call fissate dal bot
+ * (`bot_outcome = 'APPUNTAMENTO'`: evergreen, Black Friday, database/3NR, rifissati), dove la
+ * disdetta in chat arriva al CRM come nota «DISDETTA — …». Lì il giudice gira e, col modo:
+ * - `etichetta` (DEFAULT): nessuno scarto; se il verdetto è `disdetta_vera` la nota DISDETTA
+ *   parte con l'etichetta «DA VERIFICARE», la categoria e la frase decisiva del lead;
+ * - `scarto`: come il perimetro vecchio (`DISDETTA_VERIFICATA`, il CRM scarta);
+ * - `spento`: il giudice non gira, la nota DISDETTA parte come prima.
+ * Si cambia senza deploy da `app_settings` (chiave sotto, valore "scarto" o {"modo":"scarto"}),
+ * con l'env `GIUDICE_DISDETTE_NUOVO_MODO` come ripiego. `GIUDICE_DISDETTE_ENABLED='0'` spegne
+ * comunque tutti e due i perimetri.
+ */
+export const KEY_GIUDICE_PERIMETRO_NUOVO = 'giudice_disdette_perimetro_nuovo';
+export const MODI_PERIMETRO_NUOVO = ['etichetta', 'scarto', 'spento'] as const;
+export type ModoPerimetroNuovo = (typeof MODI_PERIMETRO_NUOVO)[number];
+
+function modoValido(v: unknown): ModoPerimetroNuovo | null {
+  const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return (MODI_PERIMETRO_NUOVO as readonly string[]).includes(s) ? (s as ModoPerimetroNuovo) : null;
+}
+
+/** Il modo dal valore di `app_settings` (stringa o {modo}), poi dall'env, poi `etichetta`. */
+export function parseModoPerimetroNuovo(
+  valore: unknown,
+  env: Record<string, string | undefined> = process.env,
+): ModoPerimetroNuovo {
+  const daRiga = modoValido(
+    valore && typeof valore === 'object' && !Array.isArray(valore) ? (valore as { modo?: unknown }).modo : valore,
+  );
+  return daRiga ?? modoValido(env.GIUDICE_DISDETTE_NUOVO_MODO) ?? 'etichetta';
+}
+
+/** Letto a ogni disdetta: un errore di lettura vale come riga assente (mai `scarto` per sbaglio). */
+export async function modoPerimetroNuovo(supabase: Supa): Promise<ModoPerimetroNuovo> {
+  try {
+    const { data, error } = await supabase.from('app_settings').select('value').eq('key', KEY_GIUDICE_PERIMETRO_NUOVO).maybeSingle();
+    if (error) return parseModoPerimetroNuovo(null);
+    return parseModoPerimetroNuovo((data as { value?: unknown } | null)?.value);
+  } catch {
+    return parseModoPerimetroNuovo(null);
+  }
+}
+
+/** Le categorie come le legge chi chiama (stesse parole del CRM, `disdettaVerificata.ts`). */
+export const CATEGORIE_DISDETTA_LABEL: Record<CategoriaDisdetta, string> = {
+  soldi: 'soldi / fuori budget',
+  non_fa_per_me: 'non fa per lui',
+  ripensamento: 'ripensamento, non più interessato',
+  tempo: 'tempo',
+  personale_salute: 'motivi personali o di salute',
+  pensava_gratis: 'pensava fosse gratis',
+  spostamento: 'spostamento',
+  altro: 'altro',
+};
+
+/** L'attacco della nota con l'etichetta: la board delle Conferme lo legge come una DISDETTA. */
+export const ETICHETTA_DA_VERIFICARE = 'DISDETTA — DA VERIFICARE';
+
+/**
+ * La nota DISDETTA del perimetro nuovo con l'etichetta del giudice. Resta «DISDETTA — …» in
+ * testa (stesso tipo per la regola «una nota per tipo», stessa riga rossa sulla board delle
+ * Conferme), poi il verdetto, la categoria e la frase decisiva; in coda la nota di sempre
+ * (appuntamento, causa, parole del lead). Niente «motivo:» nel testo (chiave di dedup del CRM).
+ */
+export function notaDisdettaConEtichetta(notaBase: string, g: { categoria: CategoriaDisdetta; citazione: string }): string {
+  const resto = notaBase.replace(/^DISDETTA —\s*/, '').trim();
+  const cat = CATEGORIE_DISDETTA_LABEL[g.categoria] ?? g.categoria;
+  const frase = g.citazione.replace(/\s+/g, ' ').replace(/"/g, "'").trim().slice(0, 300);
+  return `${ETICHETTA_DA_VERIFICARE}, per il giudice del bot è una disdetta vera (categoria: ${cat}): il lead NON è stato scartato, decidete voi.`
+    + (frase ? ` Frase decisiva del lead: «${frase}».` : '')
+    + (resto ? ` ${resto}` : '');
+}
+
 export const SYSTEM_GIUDICE = `Sei il giudice delle disdette di Fenice, una scuola di formazione online.
 
 CONTESTO
@@ -161,6 +239,8 @@ export type FattiGiudice = {
   appuntamentoAt: string | null;
   videoInviatoAt?: string | null;
   videoVistoAt?: string | null;
+  /** Perimetro nuovo: la call l'ha fissata il bot in chat, non un GDO al telefono. */
+  fissataDa?: 'bot';
 };
 
 const MAX_MESSAGGI = 40;
@@ -193,7 +273,7 @@ export function costruisciInputGiudice(messaggi: MessaggioChat[], fatti: FattiGi
   righe.push(`- ${romeNowContext(new Date(adessoMs))}`);
   righe.push(
     fatti.appuntamentoAt
-      ? `- Videochiamata fissata dal GDO: ${formatRomeDateTime(fatti.appuntamentoAt)} (${distanza(oreFra(fatti.adesso, fatti.appuntamentoAt))}).`
+      ? `- Videochiamata fissata ${fatti.fissataDa === 'bot' ? "in chat dall'assistente (BOT), non da un GDO al telefono" : 'dal GDO'}: ${formatRomeDateTime(fatti.appuntamentoAt)} (${distanza(oreFra(fatti.adesso, fatti.appuntamentoAt))}).`
       : '- Data della videochiamata: non nota al bot.',
   );
   const inviato = fatti.videoInviatoAt && Date.parse(fatti.videoInviatoAt) <= adessoMs ? fatti.videoInviatoAt : null;
@@ -385,6 +465,8 @@ export async function contestoGiudiceDaDb(
   supabase: Supa,
   conversationId: number,
   fino: Date = new Date(),
+  /** Perimetro nuovo: la data della call del bot (quella in agenda), al posto di quella del GDO. */
+  callDelBot?: { appuntamentoAt: string | null },
 ): Promise<{ messaggi: MessaggioChat[]; fatti: FattiGiudice }> {
   const finoIso = fino.toISOString();
   const [{ data: conv }, { data: msgs }] = await Promise.all([
@@ -412,9 +494,12 @@ export async function contestoGiudiceDaDb(
     messaggi,
     fatti: {
       adesso: finoIso,
-      appuntamentoAt: row?.gdo_appuntamento_at ?? row?.bot_scheduled_at ?? null,
+      appuntamentoAt: callDelBot
+        ? callDelBot.appuntamentoAt ?? row?.bot_scheduled_at ?? null
+        : row?.gdo_appuntamento_at ?? row?.bot_scheduled_at ?? null,
       videoInviatoAt: row?.gdo_video_sent_at ?? null,
       videoVistoAt: row?.gdo_video_watched_at ?? null,
+      ...(callDelBot ? { fissataDa: 'bot' as const } : {}),
     },
   };
 }

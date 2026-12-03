@@ -166,10 +166,17 @@ describe('giudice delle disdette sui lead dei GDO', () => {
     expect(giudica).not.toHaveBeenCalled();
   });
 
-  it('sulle call fissate dal bot (non noteOnly) il giudice non entra', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => risposta({ ok: true })));
-    const { supabase } = makeSupabase({ crm_lead_id: 'b1', bot_outcome: 'APPUNTAMENTO', bot_scheduled_at: '2026-10-29T15:00:00Z' });
+  // Dal 03/12/2026 le call fissate dal bot sono il «perimetro nuovo»: il giudice entra ma
+  // non scarta (etichetta). I casi sono in `bot-outcome-giudice-perimetro-nuovo.test.ts`.
+  it('sulle call fissate dal bot (non noteOnly) il giudice entra ma non chiede lo scarto', async () => {
+    giudica.mockResolvedValue(giudizio('disdetta_vera'));
+    const fetch = vi.fn(async () => risposta({ ok: true, noted: true }));
+    vi.stubGlobal('fetch', fetch);
+    const futura = new Date(Date.now() + 86_400_000).toISOString();
+    const { supabase } = makeSupabase({ crm_lead_id: 'b1', bot_outcome: 'APPUNTAMENTO', bot_scheduled_at: futura });
     await sendOutcome(supabase, 7, { outcome: 'DA_SCARTARE' });
-    expect(giudica).not.toHaveBeenCalled();
+    expect(giudica).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(corpoDi(fetch, 0).outcome).toBe('NOTA');
   });
 });
