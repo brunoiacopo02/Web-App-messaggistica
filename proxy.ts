@@ -11,7 +11,9 @@ import { canAccess, landingPath } from '@/lib/access';
 // deciso.
 // /api/appointment-set mancava dal 07/08: ogni chiamata del CRM finiva in un 307 verso
 // /login e gdo_appuntamento_at non e' mai stato scritto (0 conversazioni al 25/09).
-const PUBLIC_PATHS = ['/login', '/api/webhooks', '/api/cron', '/api/bot', '/api/send-agenda', '/api/send-template', '/api/appointment-set', '/api/admin/secondo-numero'];
+// `/video/` (titolare 03/12/2026): il link a scadenza del test «video all'orario scelto»
+// lo apre il lead dal telefono, senza sessione (lib/test-video-orario.ts).
+const PUBLIC_PATHS = ['/login', '/video/', '/api/webhooks', '/api/cron', '/api/bot', '/api/send-agenda', '/api/send-template', '/api/appointment-set', '/api/admin/secondo-numero'];
 
 export async function proxy(request: NextRequest) {
   const { response, user } = await refreshSession(request);

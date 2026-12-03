@@ -40,6 +40,15 @@ import { LANCIO_INGRESSO_LINK_SVILUPPATORE } from './primo-messaggio';
 import { eStudenteOfferta, STUDENTI_CONTEXT_NOTE } from './studenti-offerta';
 import { getLancioSettings, type LancioSettings } from './lancio-settings';
 import { leggiHoldoutGdo, braccioHoldout, segnaBraccioHoldout } from './holdout-gdo';
+import {
+  bloccoConDomanda, bloccoTrasformabile, bolleLink, finestraFino, linkConferenzaDelBlocco, linkConferenzaQualsiasi,
+  notaPerIlModello, parseTestVideo, pianificaInvio, sostituisciLinkConferenza, statoGiro, testApertoANuove,
+  testoProgrammato, type Piano,
+} from './test-video-orario';
+import {
+  aggiornaStatoVideo, assegnaBraccioVideo, contaLinkVideo, creaLinkVideo, leggiConfigTestVideo, leggiStatoVideoTest,
+  logVideoTest, prenotaPrimoInvio, MAX_LINK_PER_CHAT, type StatoVideoTest,
+} from './test-video-orario-io';
 import { alertUnaVolta } from './alert-una-volta';
 import type { LancioInfo } from './lancio-crm';
 import { mittenteDiConversazione } from './mittente';
@@ -716,6 +725,14 @@ export async function drainMarioReplies(
   // l'altro dello stesso drain, come il recap.
   let gdoWarmupStep = gdo.gdo_warmup_step ?? null;
   let gdoVideoMissingLogged = false;
+  // Test «video all'orario scelto» (lib/test-video-orario.ts). Config solo sui lead CRM
+  // nostri; lo stato solo sulle call gia' fissate dal bot (nelle altre chat il braccio non
+  // c'e' ancora). Errori/migration assente = null = chat come oggi. `let`: il turno
+  // dell'appuntamento assegna il braccio e i turni dopo lo aggiornano in memoria.
+  const cfgVideo = crmLeadId ? await leggiConfigTestVideo(supabase) : null;
+  let statoVideo: StatoVideoTest | null = crmLeadId && esitoInPiedi === 'APPUNTAMENTO'
+    ? await leggiStatoVideoTest(supabase, conversationId)
+    : null;
 
   // Carica i messaggi della conversazione dall'arruolamento in poi (in ordine).
   async function loadHistory(): Promise<DrainMsgRow[]> {
@@ -1482,6 +1499,20 @@ export async function drainMarioReplies(
           ? { nowMs: Date.now(), fineMs: settingsBlackFriday.scadenza.atMs, giorno: settingsBlackFriday.scadenza.etichetta }
           : { nowMs: Date.now() },
       );
+      // Test video all'orario scelto: nei turni dopo la domanda il modello sa che il video
+      // non e' ancora partito (o quando e' partito) e come segnalare il quando del lead.
+      const giroVideo = statoVideo?.braccio === 'test' && !postino ? statoGiro(statoVideo) : null;
+      const notaVideoTest = giroVideo
+        ? notaPerIlModello({
+          stato: giroVideo,
+          callMs: dataInPiedi ? Date.parse(dataInPiedi) : null,
+          invioMs: statoVideo?.invioAt ? Date.parse(statoVideo.invioAt) : null,
+          scadeMs: statoVideo?.inviatoAt ? Date.parse(statoVideo.inviatoAt) + (cfgVideo ?? parseTestVideo(null)).scadenzaOre * 3600_000 : null,
+          scadenzaOre: (cfgVideo ?? parseTestVideo(null)).scadenzaOre,
+        })
+        : null;
+      const conNotaVideo = (ctx: { contextNote?: string }): { contextNote?: string } =>
+        notaVideoTest ? { contextNote: [ctx.contextNote, notaVideoTest].filter(Boolean).join('\n\n') } : ctx;
       const result = await generateMarioReply(history, {
         personaName: nomeRisposta,
         giorniPieni,
@@ -1492,7 +1523,7 @@ export async function drainMarioReplies(
         // farli arrivare come un messaggio programmato addosso. Sui lead adottati la
         // nota e' un'altra, la dichiarazione IA: un postino ha sempre ricevuto l'agenda,
         // quindi i due casi non si incontrano mai.
-        ...conNotaNome(noteGdo
+        ...conNotaNome(conNotaVideo(noteGdo
           ? { contextNote: [gdoContextNote(noteGdo), notaSpostaTurno, notaWarmup, notaBfScaduto].filter(Boolean).join('\n\n') }
           : notaLancioCompleta
             ? { contextNote: [notaLancioCompleta, notaSpostaBot, notaBfScaduto].filter(Boolean).join('\n\n') }
@@ -1504,7 +1535,7 @@ export async function drainMarioReplies(
             ? { contextNote: [notaProfessioni, notaAumentoPrezzi, notaOffertaEvergreen, notaSpostaBot, notaBfScaduto].filter(Boolean).join('\n\n') }
             : notaPrimo || notaAumentoPrezzi || notaDatabase || notaBrochure || notaOffertaEvergreen || notaSpostaBot || notaBfScaduto
               ? { contextNote: [notaPrimo, notaAumentoPrezzi, notaDatabase, notaBrochure, notaOffertaEvergreen, notaSpostaBot, notaBfScaduto].filter(Boolean).join('\n\n') }
-              : {}, notaNome),
+              : {}), notaNome),
       });
 
       // Il lead può confermare di aver visto il video PRIMA che gli sia mai arrivato
@@ -1654,7 +1685,10 @@ export async function drainMarioReplies(
       }
       if (origineSposta && crmLeadId && result.spostaAt !== undefined) {
         const adesso = new Date();
-        const videoVisto = !!gdoVideoWatchedAt || videoConfermato;
+        // Test video all'orario scelto: nel braccio test, finche' il link non e' partito, la
+        // conferma dello spostamento non dice «te l'ho mandato qui sopra» (non e' vero).
+        const videoVisto = !!gdoVideoWatchedAt || videoConfermato
+          || (statoVideo?.braccio === 'test' && !!statoVideo.domandaAt && !statoVideo.inviatoAt);
         // Il video della chat: quello del GDO o, sulle call del bot, l'ultimo link uscito.
         const videoLinkSposta = origineSposta === 'bot' ? ultimoLinkVideo(rows) : gdoVideoUrl;
         // Lo stesso spostamento rivisto (il turno di prima e' andato a meta'): si riconferma.
@@ -1938,7 +1972,9 @@ export async function drainMarioReplies(
       // una seconda volta staccato da qualsiasi video. Il video già inviato in un turno
       // precedente è il segnale che il blocco è già stato mandato; se invece il link
       // esce proprio adesso, la cronologia non lo contiene ancora e la patch si applica.
-      if (fissatoNelTurno && !videoGiaInviato) {
+      // Test «video all'orario scelto»: nel braccio test il blocco e' gia' uscito con la
+      // domanda al posto del video (la cronologia non ha nessun link): non si ripatcha.
+      if (fissatoNelTurno && !videoGiaInviato && !statoVideo?.domandaAt) {
         const block = ensureConfirmationBlock(parts, { extraVideoLinks: linkExtra });
         parts = block.parts;
         if (block.added.length > 0 || block.missingVideoLink) {
@@ -1948,6 +1984,103 @@ export async function drainMarioReplies(
             message: `[bot-fissatore] blocco conferma incompleto sulla conversazione ${conversationId}: aggiunti [${block.added.join(', ')}]${block.missingVideoLink ? ', link video assente' : ''}`,
             level: block.missingVideoLink ? 'warn' : 'info',
           });
+        }
+      }
+      // Il video c'era nelle bolle del modello (prima del test): la scheda del corso segue
+      // questo, cosi' nel braccio test parte esattamente come nel controllo.
+      const videoNelleBolle = parts.some((p) => containsVideoLink(p, linkExtra));
+
+      // ── Test «video all'orario scelto» (titolare 03/12/2026, lib/test-video-orario.ts) ──
+      // 1) Turno dell'appuntamento fissato dal bot: braccio assegnato e registrato PRIMA di
+      //    toccare il testo; nel braccio test il video lascia il posto alla domanda.
+      if (
+        cfgVideo && fissatoNelTurno && !videoGiaInviato && !statoVideo?.braccio
+        && !!crmLeadId && !postino && !agendaGdo && !lancioStandard && !lancio.lancio_slug
+        && !vinceBlackFriday && !offertaEvergreen && !videoLive
+        && testApertoANuove(cfgVideo, Date.now()) && bloccoTrasformabile(parts)
+      ) {
+        const linkScelto = linkConferenzaDelBlocco(parts) as string;
+        const braccio = await assegnaBraccioVideo(supabase, {
+          conversationId, crmLeadId, percentuale: cfgVideo.percentuale,
+          callAt: result.scheduledAt ?? dataInPiedi, link: linkScelto,
+        });
+        if (braccio) statoVideo = { braccio, link: linkScelto, domandaAt: null, invioAt: null, inviatoAt: null };
+        if (braccio === 'test') {
+          const domandaAt = new Date().toISOString();
+          // Senza la data della domanda il cron non saprebbe mai di dover mandare il video:
+          // se non si scrive, il lead riceve il blocco di sempre (resta braccio test, segnato).
+          if (await aggiornaStatoVideo(supabase, conversationId, { video_test_domanda_at: domandaAt })) {
+            parts = bloccoConDomanda(parts, cfgVideo.scadenzaOre);
+            statoVideo = { ...statoVideo!, domandaAt };
+            await logVideoTest(supabase, 'video_test_domanda', conversationId, { crmLeadId, link: linkScelto }, 'domanda «quando riesci a vederlo?» al posto del video');
+          } else {
+            await logVideoTest(supabase, 'video_test_domanda_non_scritta', conversationId, { crmLeadId }, 'domanda non registrata: uscito il blocco di sempre', 'error');
+          }
+        }
+      } else if (statoVideo?.braccio === 'test' && statoVideo.domandaAt && !postino) {
+        // 2) Turni dopo la domanda: il quando del lead (tag), o un link grezzo del modello.
+        const cfgV = cfgVideo ?? parseTestVideo(null);
+        const nowV = Date.now();
+        const quando = result.videoQuando;
+        const linkGrezzo = linkConferenzaQualsiasi(parts);
+        const callV = dataInPiedi ? Date.parse(dataInPiedi) : null;
+        const ultimoIn = [...rows].reverse().find((m) => m.direction === 'in');
+        const ultimoInMs = ultimoIn?.created_at ? Date.parse(ultimoIn.created_at) : nowV;
+        let piano: Piano | null = null;
+        if (quando === 'non_valido') {
+          await logVideoTest(supabase, 'video_test_quando_non_valido', conversationId, { crmLeadId }, 'tag VIDEO_QUANDO senza una data leggibile, ignorato', 'warn');
+        } else if (quando === 'subito' || linkGrezzo || (quando && statoVideo.inviatoAt)) {
+          piano = { tipo: 'subito', invioMs: nowV, motivo: null };
+        } else if (quando) {
+          piano = pianificaInvio({
+            richiestaMs: Date.parse(quando.iso), nowMs: nowV,
+            callMs: callV !== null && Number.isFinite(callV) ? callV : null,
+            finestraFinoMs: finestraFino(ultimoInMs), cfg: cfgV,
+          });
+        }
+        if (piano?.tipo === 'programmato') {
+          const invioIso = new Date(piano.invioMs).toISOString();
+          if (await aggiornaStatoVideo(supabase, conversationId, {
+            video_test_invio_at: invioIso, video_test_invio_origine: piano.motivo ? 'lead_aggiustato' : 'lead',
+          })) {
+            parts = [...parts, testoProgrammato(piano.invioMs, nowV, cfgV.scadenzaOre, piano.motivo)];
+            statoVideo = { ...statoVideo, invioAt: invioIso };
+            await logVideoTest(supabase, 'video_test_programmato', conversationId, {
+              crmLeadId, invioAt: invioIso, richiesto: quando && typeof quando === 'object' ? quando.iso : null, motivo: piano.motivo,
+            }, `link programmato per ${invioIso}${piano.motivo ? ` (aggiustato: ${piano.motivo})` : ''}`);
+          }
+        } else if (piano?.tipo === 'subito') {
+          const destinazione = statoVideo.link ?? (linkGrezzo ? linkVideoAggiornato(linkGrezzo) : null);
+          const gia = await contaLinkVideo(supabase, conversationId);
+          const link = destinazione && gia < MAX_LINK_PER_CHAT
+            ? await creaLinkVideo(supabase, {
+              conversationId, destinazione, scadenzaOre: cfgV.scadenzaOre, nowMs: nowV,
+              origine: statoVideo.inviatoAt ? 'rinvio' : linkGrezzo && !quando ? 'modello' : 'subito',
+            })
+            : null;
+          if (link) {
+            if (linkGrezzo) {
+              // Il modello ha scritto lui il link: al lead arriva quello a scadenza.
+              parts = sostituisciLinkConferenza(parts, link.url).parts;
+              if (!parts.some((p) => /\bFATTO\b/.test(p))) parts = [...parts, bolleLink(link.url, nowV, link.scadeMs, null)[1]];
+            } else {
+              parts = [...parts, ...bolleLink(link.url, nowV, link.scadeMs, null)];
+            }
+            const primo = !statoVideo.inviatoAt && await prenotaPrimoInvio(supabase, conversationId, new Date(nowV).toISOString());
+            if (primo) {
+              await aggiornaStatoVideo(supabase, conversationId, { video_test_invio_origine: linkGrezzo && !quando ? 'modello' : 'subito' });
+              statoVideo = { ...statoVideo, inviatoAt: new Date(nowV).toISOString() };
+            }
+            await logVideoTest(supabase, primo ? 'video_test_inviato' : 'video_test_rinviato', conversationId, {
+              crmLeadId, token: link.token, scadeAt: new Date(link.scadeMs).toISOString(), da: 'chat', modello: !!linkGrezzo,
+            }, primo ? 'link a scadenza inviato in chat' : 'link a scadenza rimandato in chat');
+          } else {
+            // Niente link a scadenza (tetto o DB): il link grezzo del modello non parte.
+            if (linkGrezzo) parts = parts.filter((p) => !p.includes(linkGrezzo));
+            await logVideoTest(supabase, 'video_test_link_non_mandato', conversationId, {
+              crmLeadId, motivo: !destinazione ? 'destinazione_mancante' : gia >= MAX_LINK_PER_CHAT ? 'tetto_link' : 'link_non_creato',
+            }, 'richiesta di link non soddisfatta', 'warn');
+          }
         }
       }
       let recapUscito = false;
@@ -2002,7 +2135,7 @@ export async function drainMarioReplies(
         professione,
         schedaInviataAt,
         schedaRichiesta: result.schedaRichiesta,
-        appuntamentoConVideoOra: fissatoNelTurno && !videoGiaInviato && parts.some((p) => containsVideoLink(p, linkExtra)),
+        appuntamentoConVideoOra: fissatoNelTurno && !videoGiaInviato && videoNelleBolle,
       }) : null;
       if (scheda) {
         const esitoScheda = await inviaScheda(supabase, { conversationId, phone, from, ...scheda });

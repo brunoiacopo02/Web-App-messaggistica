@@ -34,6 +34,10 @@
       "schedule": "*/5 6-19 * * *"
     },
     {
+      "path": "/api/cron/video-orario",
+      "schedule": "*/5 6-21 * * *"
+    },
+    {
       "path": "/api/cron/gdo-video-followups",
       "schedule": "0,30 6-21 * * *"
     },
