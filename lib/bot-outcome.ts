@@ -16,7 +16,14 @@ import {
 } from './bot-outcome-rules';
 import { bookingBlackout } from './booking-blackout';
 import { aggiornaGiorniChiusi } from './giorni-chiusi';
-import { contestoGiudiceDaDb, giudicaDisdetta, giudiceDisdetteAcceso, type GiudizioDisdetta } from './giudice-disdetta';
+import {
+  contestoGiudiceDaDb,
+  giudicaDisdetta,
+  giudiceDisdetteAcceso,
+  modoPerimetroNuovo,
+  notaDisdettaConEtichetta,
+  type GiudizioDisdetta,
+} from './giudice-disdetta';
 import {
   agendaVecchia,
   contestoSpostamentoDaDb,
@@ -433,27 +440,8 @@ async function provaScartoDisdetta(
     const { messaggi, fatti } = await contestoGiudiceDaDb(supabase, conversationId);
     giudizio = await giudicaDisdetta(messaggi, fatti, { timeoutMs: GIUDICE_TIMEOUT_DRAIN_MS });
     if (giudizio.verdetto === 'disdetta_vera') {
-      const rawBody = JSON.stringify({
-        leadId: crmLeadId,
-        outcome: 'DISDETTA_VERIFICATA',
-        note: giudizio.citazione,
-        disdetta: { categoria: giudizio.categoria, citazione: giudizio.citazione, motivo: giudizio.motivo },
-      });
-      const url = process.env.CRM_OUTCOME_URL ?? DEFAULT_CRM_URL;
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-bot-signature': signPayload(rawBody, secret) },
-          body: rawBody,
-          signal: AbortSignal.timeout(15_000),
-        });
-        const corpo = res.ok ? await leggiCorpoJson(res) : undefined;
-        crm = { status: res.status, ...(corpo ? { corpo } : { errore: res.ok ? undefined : (await res.text().catch(() => '')).slice(0, 300) }) };
-        scartato = res.ok && (corpo?.discarded === true || corpo?.skipped === 'gia_scartato_disdetta');
-        if (scartato) await marcaDisdetta(supabase, conversationId, crmLeadId, 'DA_SCARTARE');
-      } catch (e) {
-        crm = { errore: e instanceof Error ? e.message : 'errore' };
-      }
+      ({ crm, scartato } = await chiediScartoAlCrm(crmLeadId, giudizio, secret));
+      if (scartato) await marcaDisdetta(supabase, conversationId, crmLeadId, 'DA_SCARTARE');
     }
   } catch (e) {
     errore = e instanceof Error ? e.message : String(e);
@@ -462,6 +450,8 @@ async function provaScartoDisdetta(
     await supabase.from('event_log').insert({
       type: 'giudice_disdetta',
       payload: {
+        // Solo audit (03/12/2026): distingue questi giudizi da quelli del perimetro nuovo.
+        perimetro: 'vecchio',
         conversationId,
         crmLeadId,
         verdetto: giudizio?.verdetto ?? null,
@@ -487,6 +477,123 @@ async function provaScartoDisdetta(
     // solo audit: un insert fallito non cambia la decisione
   }
   return { scartato, ...(crm?.status ? { status: crm.status } : {}) };
+}
+
+type RispostaScartoCrm = { status?: number; corpo?: Record<string, unknown>; errore?: string };
+
+/** POST `DISDETTA_VERIFICATA` al CRM. Non lancia: un errore di rete torna in `crm.errore`. */
+async function chiediScartoAlCrm(
+  crmLeadId: string,
+  giudizio: GiudizioDisdetta,
+  secret: string,
+): Promise<{ crm: RispostaScartoCrm; scartato: boolean }> {
+  const rawBody = JSON.stringify({
+    leadId: crmLeadId,
+    outcome: 'DISDETTA_VERIFICATA',
+    note: giudizio.citazione,
+    disdetta: { categoria: giudizio.categoria, citazione: giudizio.citazione, motivo: giudizio.motivo },
+  });
+  const url = process.env.CRM_OUTCOME_URL ?? DEFAULT_CRM_URL;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-bot-signature': signPayload(rawBody, secret) },
+      body: rawBody,
+      signal: AbortSignal.timeout(15_000),
+    });
+    const corpo = res.ok ? await leggiCorpoJson(res) : undefined;
+    const crm: RispostaScartoCrm = { status: res.status, ...(corpo ? { corpo } : { errore: res.ok ? undefined : (await res.text().catch(() => '')).slice(0, 300) }) };
+    return { crm, scartato: res.ok && (corpo?.discarded === true || corpo?.skipped === 'gia_scartato_disdetta') };
+  } catch (e) {
+    return { crm: { errore: e instanceof Error ? e.message : 'errore' }, scartato: false };
+  }
+}
+
+/** Oltre questo tempo dalla call il perimetro nuovo non chiama il giudice (stessa soglia
+ *  dello scarto del CRM, `CALL_PASSATA_MAX_MS`): una disdetta su una call passata da un
+ *  pezzo non dice niente alle Conferme e costerebbe una chiamata a Opus. */
+const PERIMETRO_NUOVO_CALL_PASSATA_MAX_MS = 24 * 60 * 60 * 1000;
+
+export type EsitoPerimetroNuovo =
+  /** Il CRM ha scartato (modo `scarto`): la nota DISDETTA non parte. */
+  | { esito: 'scartato'; status?: number }
+  /** Verdetto `disdetta_vera` senza scarto: la nota parte con l'etichetta. */
+  | { esito: 'etichetta'; nota: string }
+  /** Niente da cambiare: la nota DISDETTA parte come prima. */
+  | { esito: 'come_prima' };
+
+/**
+ * Il giudice delle disdette sul PERIMETRO NUOVO (titolare 03/12/2026): le call fissate dal
+ * bot, dove la disdetta arriva come nota «DISDETTA — …» del ramo locked di `sendOutcome`.
+ * Vedi `KEY_GIUDICE_PERIMETRO_NUOVO` in `lib/giudice-disdetta.ts` per i tre modi.
+ *
+ * Ogni giudizio lascia un evento `giudice_disdetta` con `perimetro: 'nuovo'`, il modo, il
+ * verdetto, la categoria, la citazione, il lead e la call: è la riga da confrontare fra una
+ * settimana con l'esito vero delle Conferme. Non lancia mai: ogni errore vale `come_prima`.
+ */
+async function giudicaDisdettaPerimetroNuovo(
+  supabase: Supa,
+  input: { conversationId: number; crmLeadId: string; secret: string; appuntamentoAt: string | null; notaBase: string },
+): Promise<EsitoPerimetroNuovo> {
+  if (!giudiceDisdetteAcceso()) return { esito: 'come_prima' };
+  const { conversationId, crmLeadId, secret, appuntamentoAt, notaBase } = input;
+  if (appuntamentoAt && Date.parse(appuntamentoAt) < Date.now() - PERIMETRO_NUOVO_CALL_PASSATA_MAX_MS) return { esito: 'come_prima' };
+  const modo = await modoPerimetroNuovo(supabase);
+  if (modo === 'spento') return { esito: 'come_prima' };
+
+  const t0 = Date.now();
+  let giudizio: GiudizioDisdetta | null = null;
+  let errore: string | null = null;
+  let crm: RispostaScartoCrm | null = null;
+  let scartato = false;
+  let risultato: EsitoPerimetroNuovo = { esito: 'come_prima' };
+  try {
+    const { messaggi, fatti } = await contestoGiudiceDaDb(supabase, conversationId, new Date(), { appuntamentoAt });
+    giudizio = await giudicaDisdetta(messaggi, fatti, { timeoutMs: GIUDICE_TIMEOUT_DRAIN_MS });
+    if (giudizio.verdetto === 'disdetta_vera') {
+      if (modo === 'scarto') ({ crm, scartato } = await chiediScartoAlCrm(crmLeadId, giudizio, secret));
+      // Anche nel modo `scarto`, se il CRM non scarta (già confermato, call passata,
+      // errore) la nota parte con l'etichetta: il verdetto resta un'informazione utile.
+      risultato = scartato
+        ? { esito: 'scartato', ...(crm?.status ? { status: crm.status } : {}) }
+        : { esito: 'etichetta', nota: notaDisdettaConEtichetta(notaBase, giudizio) };
+    }
+  } catch (e) {
+    errore = e instanceof Error ? e.message : String(e);
+  }
+  try {
+    await supabase.from('event_log').insert({
+      type: 'giudice_disdetta',
+      payload: {
+        perimetro: 'nuovo',
+        modo,
+        conversationId,
+        crmLeadId,
+        appuntamentoAt,
+        verdetto: giudizio?.verdetto ?? null,
+        verdettoModello: giudizio?.verdettoModello ?? null,
+        categoria: giudizio?.categoria ?? null,
+        citazione: giudizio?.citazione ?? null,
+        motivo: giudizio?.motivo ?? null,
+        guardia: giudizio?.guardia ?? [],
+        modello: giudizio?.modello ?? null,
+        token: giudizio?.token ?? null,
+        msGiudice: giudizio?.ms ?? null,
+        msTotale: Date.now() - t0,
+        errore,
+        crm,
+        scartato,
+        etichetta: risultato.esito === 'etichetta',
+      } as never,
+      message: errore
+        ? `[giudice] conv ${conversationId} (perimetro nuovo): errore (${errore}) — nota DISDETTA come prima`
+        : `[giudice] conv ${conversationId} (perimetro nuovo, ${modo}): ${giudizio?.verdetto}${risultato.esito === 'scartato' ? ' → scartato dalle Conferme' : risultato.esito === 'etichetta' ? ' → nota DISDETTA con etichetta «da verificare»' : ' → nota DISDETTA come prima'}`,
+      level: errore ? 'warn' : 'info',
+    });
+  } catch {
+    // solo audit
+  }
+  return risultato;
 }
 
 /** `sendOutcome` non ha mandato la nota SPOSTAMENTO perché il giudice degli spostamenti
@@ -1539,6 +1646,29 @@ export async function sendOutcome(
     }
   }
 
+  // Il giudice delle disdette sul perimetro nuovo (titolare 03/12/2026): la call fissata dal
+  // bot e una nota DISDETTA in partenza (dal tag DA_SCARTARE o dal giudice degli spostamenti).
+  // Dopo le due dedup: un re-invio della stessa disdetta non paga un'altra chiamata a Opus.
+  // L'impronta della nota resta quella SENZA etichetta, così la dedup continua a riconoscerla.
+  const notaLockedBase = action.kind === 'locked' ? action.note : null;
+  if (action.kind === 'locked' && action.note.startsWith('DISDETTA —')) {
+    const nuovo = await giudicaDisdettaPerimetroNuovo(supabase, {
+      conversationId,
+      crmLeadId,
+      secret,
+      appuntamentoAt: row?.bot_scheduled_at ?? null,
+      notaBase: action.note,
+    });
+    if (nuovo.esito === 'scartato') {
+      // Come sul perimetro vecchio: lo scarto del CRM sostituisce la nota. La marcatura
+      // della disdetta è già stata scritta sopra; l'esito è terminale, chat chiusa. Il
+      // lucchetto «una DISDETTA ogni 2 ore» resta: niente altro giudizio sullo stesso fatto.
+      await supabase.from('conversations').update({ ai_status: 'closed' }).eq('id', conversationId);
+      return { sent: true, status: nuovo.status };
+    }
+    if (nuovo.esito === 'etichetta') action = { ...action, note: nuovo.nota };
+  }
+
   const body: BotOutcomeBody = action.kind === 'locked'
     ? {
         leadId: crmLeadId,
@@ -1620,7 +1750,7 @@ export async function sendOutcome(
         await supabase.from('conversations').update({ ai_status: 'closed' }).eq('id', conversationId);
         await supabase.from('event_log').insert({
           type: 'bot_outcome_locked',
-          payload: { conversationId, crmLeadId, attemptedOutcome: args.outcome, keptOutcome: 'APPUNTAMENTO', sentAs: 'NOTA', note: action.note, noteFingerprint: noteFingerprint(action.note) } as never,
+          payload: { conversationId, crmLeadId, attemptedOutcome: args.outcome, keptOutcome: 'APPUNTAMENTO', sentAs: 'NOTA', note: action.note, noteFingerprint: noteFingerprint(notaLockedBase ?? action.note) } as never,
           message: `[bot-fissatore] esito ${args.outcome} intercettato (lead ${crmLeadId} già APPUNTAMENTO) → nota CRM`,
           level: 'info',
         });
