@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { VSL_OFFERTA_PATH } from '@/lib/black-friday';
 import { VIDEO_CONFERENZA_ILIKE } from '@/lib/outbound-sanitize';
+import { VIDEO_TOKEN_ILIKE } from '@/lib/test-video-orario';
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { sendTemplateAndLog } from '@/lib/messaging';
 import {
@@ -188,6 +189,22 @@ async function promemoriaBot(supabase: Supa, now: number): Promise<EsitoRamo> {
     } catch {
       // vedi sopra
     }
+    // Test «video all'orario scelto» (lib/test-video-orario.ts): le chat del braccio test
+    // a cui il video non e' ancora partito non devono leggere «hai gia' visto il video che
+    // ti ho mandato?». Lettura a parte e tollerante: senza la migration il set e' vuoto e
+    // il promemoria resta quello di sempre.
+    const videoTestNonInviato = new Set<number>();
+    try {
+      const { data: vt, error: errVt } = await supabase
+        .from('conversations')
+        .select('id')
+        .in('id', convIds)
+        .eq('video_test_braccio' as never, 'test')
+        .is('video_test_inviato_at' as never, null);
+      if (!errVt) for (const r of (vt ?? []) as { id: number }[]) videoTestNonInviato.add(r.id);
+    } catch {
+      // come prima
+    }
     const sentByConv = promemoriaGiaInviati(
       (sentMsgs ?? []) as { conversation_id: number; template_sid: string | null; created_at?: string | null }[],
       { r24: r24Sids, r3: sid3 },
@@ -215,6 +232,15 @@ async function promemoriaBot(supabase: Supa, now: number): Promise<EsitoRamo> {
         continue;
       }
 
+      // Test video all'orario scelto: video non ancora partito e nessuna variante «senza
+      // video» configurata (REMINDER_24H_NOVIDEO_TEMPLATE_SID assente in Production al
+      // 03/12/2026): il T-24h standard chiederebbe «hai già visto il video che ti ho
+      // mandato?» di un video che non ha. Si salta il T-24h (resta il T-3h): il lead
+      // riceve comunque il video all'orario che ha scelto.
+      if (kind === 'r24' && !novideoSid && videoTestNonInviato.has(c.id as number)) {
+        skipped++;
+        continue;
+      }
       let sid = sid3;
       if (kind === 'r24') {
         // Due segnali che il lead ha già visto il video (Task 6): il tag
@@ -243,6 +269,8 @@ async function promemoriaBot(supabase: Supa, now: number): Promise<EsitoRamo> {
         const videoTrovati = await Promise.all([
           ...VIDEO_CONFERENZA_ILIKE.map((p) => ultimoVideo(p)),
           ultimoVideo(`%${VSL_OFFERTA_PATH}%`),
+          // Il link a scadenza del test «video all'orario scelto».
+          ultimoVideo(VIDEO_TOKEN_ILIKE),
         ]);
         const videoMsg = videoTrovati
           .filter((v): v is { created_at: string } => !!v?.created_at)
@@ -262,7 +290,9 @@ async function promemoriaBot(supabase: Supa, now: number): Promise<EsitoRamo> {
         }
 
         sid = pickReminder24Template({
-          hasVideoWatchedEvent: (vw ?? []).length > 0,
+          // Braccio test col video non ancora partito: niente domanda sul video (stessa
+          // variante di chi l'ha gia' visto). Senza la variante configurata resta lo standard.
+          hasVideoWatchedEvent: (vw ?? []).length > 0 || videoTestNonInviato.has(c.id as number),
           inboundAfterVideoMs,
           novideoSid,
           defaultSid: sid24,

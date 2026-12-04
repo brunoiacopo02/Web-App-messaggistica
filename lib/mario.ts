@@ -9,6 +9,7 @@ import { isSlugProfessione, type SlugProfessione } from './professioni';
 import { getSupabaseAdmin } from './supabase/admin';
 import { braccioConversazione, MODELLO_DEL_BRACCIO, MODELLO_SONNET, type BraccioMario } from './mario-braccio';
 import { BLOCCO_OPUS } from './mario-blocco-opus';
+import { leggiVideoQuando, type VideoQuando } from './test-video-orario';
 
 /** Il modello base di Mario (braccio `sonnet` dell'A/B, e il lancio). Fino al 07/11/2026
  *  era claude-sonnet-5. */
@@ -100,6 +101,12 @@ export type MarioResult = {
   /** Lead GDO: giorno e ora nuovi per la call, dal tag `[SPOSTA|<ISO>]` (PO 28/10/2026).
    *  Grezzo come l'ha scritto il modello: lo verifica `lib/gdo-spostamento.ts`. */
   spostaAt?: string;
+  /** Test «video all'orario scelto» (lib/test-video-orario.ts): quando il lead vuole il
+   *  link del video, dal tag `[VIDEO_QUANDO|<ISO>|SUBITO]`. Lo usa solo il braccio test. */
+  videoQuando?: VideoQuando;
+  /** Test video: il lead dice che il video non l'ha visto o non lo vedra' (tag
+   *  `[VIDEO_NO|<sue parole>]`), per la nota «❌ VIDEO NO» alle Conferme. */
+  videoNo?: string;
 };
 
 const ESITO_RE = /\[ESITO:(APPUNTAMENTO|RICHIAMO|SCARTO|INTERROTTO)\|([^\]]*)\]/i;
@@ -156,6 +163,8 @@ export function parseMarioReply(raw: string): MarioResult {
   const schedaNonValida = schedaArg && !schedaRichiesta ? schedaArg : undefined;
 
   const spostaAt = [...raw.matchAll(SPOSTA_RE)].map((m) => (m[1] ?? '').trim())[0];
+  const videoQuando = leggiVideoQuando(raw);
+  const videoNo = [...raw.matchAll(/\[VIDEO_NO\|([^\]]*)\]/gi)].map((m) => (m[1] ?? '').trim()).find(Boolean);
 
   const visibleReply = sanitizeOutbound(
     raw
@@ -167,6 +176,8 @@ export function parseMarioReply(raw: string): MarioResult {
       .replace(SCHEDA_RE, '')
       .replace(RISCALDAMENTO_RE, '')
       .replace(SPOSTA_RE, '')
+      .replace(/\[VIDEO_QUANDO\|[^\]]*\]/gi, '')
+      .replace(/\[VIDEO_NO\|[^\]]*\]/gi, '')
       .trim(),
   );
 
@@ -183,6 +194,8 @@ export function parseMarioReply(raw: string): MarioResult {
     schedaRichiesta,
     schedaNonValida,
     ...(spostaAt !== undefined ? { spostaAt } : {}),
+    ...(videoQuando !== undefined ? { videoQuando } : {}),
+    ...(videoNo ? { videoNo } : {}),
   };
 }
 

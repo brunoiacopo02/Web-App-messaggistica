@@ -1,4 +1,5 @@
 import { KNOWN_LINKS } from './outbound-sanitize';
+import { LINK_TOKEN_RE } from './test-video-orario';
 
 /** Copy canonica del passaggio 4, non dipende dalla situazione del lead.
  * Deve restare identica a quella in lib/mario-prompt.ts. */
@@ -14,9 +15,12 @@ const VIDEO_LINKS = (KNOWN_LINKS as readonly string[]).filter((l) => l.includes(
 
 /** Vero se il testo contiene uno dei link video ufficiali, o uno dei link video extra
  * passati dal chiamante (la live editata del lancio). Esportata perché il drain la usa
- * sulla cronologia per capire se il video è già uscito in un turno precedente. */
+ * sulla cronologia per capire se il video è già uscito in un turno precedente.
+ * Dal 03/12/2026 conta anche il link a scadenza del test «video all'orario scelto»
+ * (`/video/<token>`, lib/test-video-orario.ts): e' lo stesso video. */
 export const containsVideoLink = (p: string, extraVideoLinks: readonly string[] = []) =>
-  VIDEO_LINKS.some((l) => p.includes(l)) || extraVideoLinks.some((l) => l !== '' && p.includes(l));
+  VIDEO_LINKS.some((l) => p.includes(l)) || extraVideoLinks.some((l) => l !== '' && p.includes(l))
+  || LINK_TOKEN_RE.test(p);
 
 const isStep4 = (p: string) => /\bFATTO\b/.test(p);
 
